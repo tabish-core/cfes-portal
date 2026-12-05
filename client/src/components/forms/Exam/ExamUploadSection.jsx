@@ -48,12 +48,19 @@ const ExamUploadSection = ({
   courseFiles = [],
   onUploadSuccess,
   isCard = true,
+  slots: customSlots,
+  title,
+  uploadDocument = uploadExamDocument,
+  onDeleteDocument,
+  readOnly = false,
 }) => {
-  const slots = EXAM_SLOTS[examType] || EXAM_SLOTS.MIDTERM;
-  const examTitle = examType === 'MIDTERM' ? 'Midterm Exam' : 'Final Exam';
+  const slots = customSlots || EXAM_SLOTS[examType] || EXAM_SLOTS.MIDTERM;
+  const examTitle = title || (examType === 'MIDTERM' ? 'Midterm Exam' : 'Final Exam');
+  const slotCount = slots.length;
   const toast = useToast();
 
   const [uploadingSlot, setUploadingSlot] = useState(null);
+  const [deletingSlot, setDeletingSlot] = useState(null);
   const [slotErrors, setSlotErrors] = useState({});
   const [slotSuccess, setSlotSuccess] = useState({});
   const fileInputRefs = useRef({});
@@ -80,11 +87,12 @@ const ExamUploadSection = ({
   const completionStatus =
     uploadedCount === 0
       ? 'Not Started'
-      : uploadedCount === 4
+      : uploadedCount === slotCount
       ? 'Completed'
       : 'In Progress';
 
   const handleSelectFileClick = (docType) => {
+    if (readOnly) return;
     setSlotErrors((prev) => ({ ...prev, [docType]: null }));
     if (fileInputRefs.current[docType]) {
       fileInputRefs.current[docType].click();
@@ -96,7 +104,7 @@ const ExamUploadSection = ({
     // Reset file input value so selecting the same file again triggers change
     e.target.value = '';
 
-    if (!file) return;
+    if (!file || readOnly) return;
 
     // Client-side validation: File size
     if (file.size > MAX_FILE_SIZE) {
@@ -127,7 +135,7 @@ const ExamUploadSection = ({
       setSlotErrors((prev) => ({ ...prev, [docType]: null }));
       setSlotSuccess((prev) => ({ ...prev, [docType]: null }));
 
-      const response = await uploadExamDocument(offeringId, docType, file);
+      const response = await uploadDocument(offeringId, docType, file);
 
       const isReplace = Boolean(filesByType[docType]);
       const msg = isReplace
@@ -148,8 +156,29 @@ const ExamUploadSection = ({
         'Failed to upload document to Google Drive. Please try again.';
       setSlotErrors((prev) => ({ ...prev, [docType]: message }));
       toast.error(message);
+      if (customSlots) await onUploadSuccess?.();
     } finally {
       setUploadingSlot(null);
+    }
+  };
+
+  const handleDelete = async (slot, file) => {
+    if (readOnly || !onDeleteDocument || !window.confirm(`Delete ${slot.category} student copy?`)) return;
+    const { documentType } = slot;
+    setDeletingSlot(documentType);
+    setSlotErrors((prev) => ({ ...prev, [documentType]: null }));
+    setSlotSuccess((prev) => ({ ...prev, [documentType]: null }));
+    try {
+      await onDeleteDocument(file._id);
+      await onUploadSuccess?.();
+      toast.success('Student copy deleted.');
+    } catch (err) {
+      const message = err.response?.data?.message || 'Could not delete the student copy. Try again.';
+      setSlotErrors((prev) => ({ ...prev, [documentType]: message }));
+      toast.error(message);
+      await onUploadSuccess?.();
+    } finally {
+      setDeletingSlot(null);
     }
   };
 
@@ -164,7 +193,7 @@ const ExamUploadSection = ({
           <div className="exam-header-left">
             <div className="exam-header-title-row">
               <h3 className="exam-header-title">
-                {examTitle} Required Documents
+                {examTitle} {customSlots ? 'Student Copies' : 'Required Documents'}
               </h3>
               <StatusBadge
                 status={
@@ -176,17 +205,19 @@ const ExamUploadSection = ({
                 }
                 label={
                   completionStatus === 'Completed'
-                    ? `Completed (4/4)`
+                    ? `Completed (${slotCount}/${slotCount})`
                     : completionStatus === 'In Progress'
-                    ? `In Progress (${uploadedCount}/4)`
-                    : `Not Started (0/4)`
+                    ? `In Progress (${uploadedCount}/${slotCount})`
+                    : `Not Started (0/${slotCount})`
                 }
                 dot={completionStatus !== 'Not Started'}
                 size="sm"
               />
             </div>
             <p className="exam-header-desc">
-              All 4 document categories must be uploaded to complete this exam checklist item.
+              {customSlots
+                ? 'Upload one file for each student copy.'
+                : 'All 4 document categories must be uploaded to complete this exam checklist item.'}{' '}
               Supported formats: PDF (.pdf), Word (.doc, .docx) • Max size: 25 MB per file.
             </p>
           </div>
@@ -195,14 +226,14 @@ const ExamUploadSection = ({
           <div className="exam-header-progress-wrap">
             <div className="exam-header-progress-labels">
               <span>Progress</span>
-              <span>{uploadedCount} of 4</span>
+              <span>{uploadedCount} of {slotCount}</span>
             </div>
             <div className="exam-header-progress-track">
               <div
                 className={`exam-header-progress-bar ${
-                  uploadedCount < 4 ? 'exam-header-progress-bar--partial' : ''
+                  uploadedCount < slotCount ? 'exam-header-progress-bar--partial' : ''
                 }`}
-                style={{ width: `${(uploadedCount / 4) * 100}%` }}
+                style={{ width: `${(uploadedCount / slotCount) * 100}%` }}
               />
             </div>
           </div>
@@ -232,7 +263,7 @@ const ExamUploadSection = ({
                       <Icon name={slot.icon || 'document'} size={16} />
                     </div>
                     <h4 className="exam-slot-title">
-                      {index + 1}. {slot.category}
+                      {!customSlots && `${index + 1}. `}{slot.category}
                     </h4>
                   </div>
 
@@ -296,40 +327,44 @@ const ExamUploadSection = ({
 
               {/* Slot Actions */}
               <div className="exam-slot-actions">
-                {/* Hidden File Input */}
-                <input
-                  type="file"
-                  ref={(el) => (fileInputRefs.current[slot.documentType] = el)}
-                  onChange={(e) => handleFileChange(slot.documentType, e)}
-                  accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
-                  style={{ display: 'none' }}
-                />
+                {!readOnly && (
+                  <>
+                    {/* Hidden File Input */}
+                    <input
+                      type="file"
+                      ref={(el) => (fileInputRefs.current[slot.documentType] = el)}
+                      onChange={(e) => handleFileChange(slot.documentType, e)}
+                      accept=".pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+                      style={{ display: 'none' }}
+                    />
 
-                {/* Upload or Replace Button */}
-                <Button
-                  variant={isUploaded ? 'secondary' : 'primary'}
-                  size="sm"
-                  icon={isUploaded ? 'refresh' : 'upload'}
-                  isLoading={isUploading}
-                  onClick={() => handleSelectFileClick(slot.documentType)}
-                  disabled={isUploading || !offeringId}
-                  title={
-                    isUploaded
-                      ? `Replace ${slot.category} with a new Word or PDF file`
-                      : `Upload ${slot.category}`
-                  }
-                >
-                  {isUploading
-                    ? isUploaded
-                      ? 'Replacing...'
-                      : 'Uploading...'
-                    : isUploaded
-                    ? 'Replace Document'
-                    : 'Upload Document'}
-                </Button>
+                    {/* Upload or Replace Button */}
+                    <Button
+                      variant={isUploaded ? 'secondary' : 'primary'}
+                      size="sm"
+                      icon={isUploaded ? 'refresh' : 'upload'}
+                      isLoading={isUploading}
+                      onClick={() => handleSelectFileClick(slot.documentType)}
+                      disabled={isUploading || !offeringId || Boolean(customSlots && (uploadingSlot || deletingSlot))}
+                      title={
+                        isUploaded
+                          ? `Replace ${slot.category} with a new Word or PDF file`
+                          : `Upload ${slot.category}`
+                      }
+                    >
+                      {isUploading
+                        ? isUploaded
+                          ? 'Replacing...'
+                          : 'Uploading...'
+                        : isUploaded
+                        ? 'Replace Document'
+                        : 'Upload Document'}
+                    </Button>
+                  </>
+                )}
 
                 {/* View in Drive Button */}
-                {isUploaded && file?.googleDriveWebViewLink && (
+                {isUploaded && !readOnly && file?.googleDriveWebViewLink && (
                   <a
                     href={file.googleDriveWebViewLink}
                     target="_blank"
@@ -342,6 +377,18 @@ const ExamUploadSection = ({
                     </span>
                     <span>View in Drive</span>
                   </a>
+                )}
+                {isUploaded && !readOnly && onDeleteDocument && (
+                  <Button
+                    variant="danger-subtle"
+                    size="sm"
+                    icon="trash"
+                    disabled={!offeringId || Boolean(uploadingSlot || deletingSlot)}
+                    isLoading={deletingSlot === slot.documentType}
+                    onClick={() => handleDelete(slot, file)}
+                  >
+                    Delete
+                  </Button>
                 )}
               </div>
             </div>

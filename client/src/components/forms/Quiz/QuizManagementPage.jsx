@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../../../api/axios';
 import useToast from '../../../hooks/useToast';
 import CreateQuizForm from './CreateQuizForm';
-import { syncQuizDocument, getOfferingFiles } from '../../../services/courseFile.service';
+import { syncQuizDocument, getOfferingFiles, getAssessmentSampleFiles } from '../../../services/courseFile.service';
+import AssessmentSampleDocuments, { LegacyAssessmentSamples } from '../Exam/AssessmentSampleDocuments';
 
-const QuizManagementPage = ({ courseId, offeringId }) => {
+const QuizManagementPage = ({ courseId, offeringId, samplesReadOnly = true }) => {
   const toast = useToast();
   const [view, setView] = useState('list'); // 'list' | 'create' | 'edit'
   const [editQuizId, setEditQuizId] = useState(null);
@@ -12,6 +13,8 @@ const QuizManagementPage = ({ courseId, offeringId }) => {
   const [loading, setLoading] = useState(false);
   const [isExporting, setIsExporting] = useState('');
   const [courseFiles, setCourseFiles] = useState([]);
+  const [sampleFiles, setSampleFiles] = useState([]);
+  const sampleRequest = useRef(0);
   const [syncingQuizId, setSyncingQuizId] = useState(null);
 
   /* ── Fetch quizzes for this course / offering ───────────── */
@@ -48,14 +51,26 @@ const QuizManagementPage = ({ courseId, offeringId }) => {
     }
   }, [offeringId]);
 
+  const fetchSampleFiles = useCallback(async () => {
+    if (!offeringId) return;
+    const request = ++sampleRequest.current;
+    try {
+      const files = await getAssessmentSampleFiles(offeringId, 'ASSESS_QUIZ');
+      if (sampleRequest.current === request) setSampleFiles(files);
+    } catch (err) {
+      console.warn('Could not load student copies:', err);
+    }
+  }, [offeringId]);
+
   useEffect(() => {
     if (offeringId || (courseId && courseId !== 'undefined')) {
       fetchQuizzes();
     }
     if (offeringId) {
       fetchCourseFiles();
+      fetchSampleFiles();
     }
-  }, [courseId, offeringId, fetchQuizzes, fetchCourseFiles]);
+  }, [courseId, offeringId, fetchQuizzes, fetchCourseFiles, fetchSampleFiles]);
 
 
   /* ── Delete quiz ───────────────────────────────────────── */
@@ -66,9 +81,11 @@ const QuizManagementPage = ({ courseId, offeringId }) => {
       toast.success('Quiz deleted successfully.');
       setQuizzes(prev => prev.filter(q => q._id !== quizId));
       setCourseFiles(prev => prev.filter(f => f.instanceName !== quizId.toString()));
+      await fetchSampleFiles();
     } catch (err) {
       console.error('Failed to delete quiz:', err);
       toast.error(err.response?.data?.message || 'Failed to delete quiz.');
+      await fetchSampleFiles();
     }
   };
 
@@ -198,6 +215,8 @@ const QuizManagementPage = ({ courseId, offeringId }) => {
     padding: '1.5rem',
     marginBottom: '1.5rem',
     display: 'flex',
+    flexWrap: 'wrap',
+    rowGap: '0.75rem',
     justifyContent: 'space-between',
     alignItems: 'center'
   };
@@ -430,9 +449,28 @@ const QuizManagementPage = ({ courseId, offeringId }) => {
                       Delete
                     </button>
                   </div>
+                  <AssessmentSampleDocuments
+                    key={`${offeringId}-${quiz._id}`}
+                    assessmentType="ASSESS_QUIZ"
+                    assessment={quiz}
+                    label={`Quiz ${quiz.quizInfo?.quizNumber || ''}`.trim()}
+                    offeringId={offeringId}
+                    courseFiles={sampleFiles}
+                    readOnly={samplesReadOnly}
+                    onFilesChanged={fetchSampleFiles}
+                  />
                 </div>
               );
             })
+          )}
+          {offeringId && (
+            <LegacyAssessmentSamples
+              assessmentType="ASSESS_QUIZ"
+              offeringId={offeringId}
+              courseFiles={sampleFiles}
+              readOnly={samplesReadOnly}
+              onFilesChanged={fetchSampleFiles}
+            />
           )}
         </div>
       </div>

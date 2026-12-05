@@ -443,6 +443,7 @@ const deleteAssignment = async (req, res, next) => {
           offeringId: offeringRef,
           documentType: 'ASSESS_ASSIGN',
           assessmentId: assignment._id,
+          deletingAssessment: true,
           user: req.user,
         });
       } catch (driveErr) {

@@ -91,6 +91,9 @@ describe('ASSESS_QUIZ & ASSESS_ASSIGN CourseOffering Integration Suite', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     jest.spyOn(CourseFile, 'findOne').mockResolvedValue(null);
+    jest.spyOn(CourseFile, 'find').mockReturnValue({ select: async () => [] });
+    jest.spyOn(Quiz, 'updateOne').mockResolvedValue({ matchedCount: 1 });
+    jest.spyOn(Assignment, 'updateOne').mockResolvedValue({ matchedCount: 1 });
   });
 
   describe('1. Creating records associated with an offering', () => {

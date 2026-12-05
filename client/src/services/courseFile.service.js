@@ -122,6 +122,7 @@ export const uploadOfferingDocument = async (offeringId, payload) => {
     const formData = new FormData();
     formData.append('file', payload.file);
     if (payload.documentType) formData.append('documentType', payload.documentType);
+    if (payload.assessmentId) formData.append('assessmentId', payload.assessmentId);
     if (payload.instanceName) formData.append('instanceName', payload.instanceName);
     if (payload.format) formData.append('format', payload.format);
     body = formData;
@@ -137,6 +138,38 @@ export const uploadOfferingDocument = async (offeringId, payload) => {
   const { data } = await api.post(`/course-files/upload/${offeringId}`, body, { headers });
   return data;
 };
+
+export const uploadAssessmentSample = (offeringId, documentType, file, assessmentId) =>
+  uploadOfferingDocument(offeringId, { documentType, file, assessmentId });
+
+export const getAssessmentSampleFiles = async (offeringId, assessmentType) => {
+  const { data } = await api.get(`/course-files/offering/${offeringId}`, { params: { assessmentType } });
+  return data.data || [];
+};
+
+const sampleSlots = (prefix) => [
+  { category: 'Best', icon: 'star', description: 'Best student copy.' },
+  { category: 'Average', icon: 'file', description: 'Average student copy.' },
+  { category: 'Worst', icon: 'file', description: 'Worst student copy.' },
+].map((slot) => ({ ...slot, documentType: `${prefix}_${slot.category.toUpperCase()}_COPY` }));
+
+export const ASSESSMENT_SAMPLE_PANELS = {
+  ASSESS_QUIZ: { title: 'Quizzes', slots: sampleSlots('QUIZ') },
+  ASSESS_ASSIGN: { title: 'Assignments', slots: sampleSlots('ASSIGNMENT') },
+  ASSESS_PROJECT: { title: 'CCP / Class Project', slots: sampleSlots('CCP') },
+};
+
+export const getUploadedSampleCount = (slots, files) =>
+  slots.filter(({ documentType }) =>
+    files.some((file) => file.documentType === documentType && file.status === 'synced')
+  ).length;
+
+export const getAssessmentSlotFiles = (files, slots, offeringId, assessmentId = '') =>
+  files.filter((file) =>
+    String(file.courseOffering?._id || file.courseOffering) === String(offeringId) &&
+    String(file.instanceName || '') === String(assessmentId) &&
+    slots.some((slot) => slot.documentType === file.documentType)
+  );
 
 /**
  * Upload one or more lecture files for a CourseOffering.

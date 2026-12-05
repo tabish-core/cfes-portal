@@ -51,6 +51,7 @@ const assignmentSchema = new mongoose.Schema({
     ref: 'CourseOffering',
     default: null,
   },
+  sampleDeletionPending: { type: Boolean, select: false },
 
   /* ── Assignment Metadata ────────────────────────────────── */
   assignmentInfo: {

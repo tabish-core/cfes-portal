@@ -1,10 +1,11 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import api from '../../../api/axios';
 import useToast from '../../../hooks/useToast';
 import CreateAssignmentForm from './CreateAssignmentForm';
-import { syncAssignmentDocument, getOfferingFiles } from '../../../services/courseFile.service';
+import { syncAssignmentDocument, getOfferingFiles, getAssessmentSampleFiles } from '../../../services/courseFile.service';
+import AssessmentSampleDocuments, { LegacyAssessmentSamples } from '../Exam/AssessmentSampleDocuments';
 
-const AssignmentManagementPage = ({ courseId, offeringId }) => {
+const AssignmentManagementPage = ({ courseId, offeringId, samplesReadOnly = true }) => {
   const toast = useToast();
   const [view, setView] = useState('list'); // 'list' | 'create' | 'edit'
   const [editAssignmentId, setEditAssignmentId] = useState(null);
@@ -12,6 +13,8 @@ const AssignmentManagementPage = ({ courseId, offeringId }) => {
   const [loading, setLoading] = useState(false);
   const [isExporting, setIsExporting] = useState('');
   const [courseFiles, setCourseFiles] = useState([]);
+  const [sampleFiles, setSampleFiles] = useState([]);
+  const sampleRequest = useRef(0);
   const [syncingAssignmentId, setSyncingAssignmentId] = useState(null);
 
   /* ── Fetch assignments for this course / offering ───────── */
@@ -48,14 +51,26 @@ const AssignmentManagementPage = ({ courseId, offeringId }) => {
     }
   }, [offeringId]);
 
+  const fetchSampleFiles = useCallback(async () => {
+    if (!offeringId) return;
+    const request = ++sampleRequest.current;
+    try {
+      const files = await getAssessmentSampleFiles(offeringId, 'ASSESS_ASSIGN');
+      if (sampleRequest.current === request) setSampleFiles(files);
+    } catch (err) {
+      console.warn('Could not load student copies:', err);
+    }
+  }, [offeringId]);
+
   useEffect(() => {
     if (offeringId || (courseId && courseId !== 'undefined')) {
       fetchAssignments();
     }
     if (offeringId) {
       fetchCourseFiles();
+      fetchSampleFiles();
     }
-  }, [courseId, offeringId, fetchAssignments, fetchCourseFiles]);
+  }, [courseId, offeringId, fetchAssignments, fetchCourseFiles, fetchSampleFiles]);
 
 
   /* ── Delete assignment ─────────────────────────────────── */
@@ -66,9 +81,11 @@ const AssignmentManagementPage = ({ courseId, offeringId }) => {
       toast.success('Assignment deleted successfully.');
       setAssignments(prev => prev.filter(a => a._id !== assignmentId));
       setCourseFiles(prev => prev.filter(f => f.instanceName !== assignmentId.toString()));
+      await fetchSampleFiles();
     } catch (err) {
       console.error('Failed to delete assignment:', err);
       toast.error(err.response?.data?.message || 'Failed to delete assignment.');
+      await fetchSampleFiles();
     }
   };
 
@@ -198,6 +215,8 @@ const AssignmentManagementPage = ({ courseId, offeringId }) => {
     padding: '1.5rem',
     marginBottom: '1.5rem',
     display: 'flex',
+    flexWrap: 'wrap',
+    rowGap: '0.75rem',
     justifyContent: 'space-between',
     alignItems: 'center'
   };
@@ -430,9 +449,28 @@ const AssignmentManagementPage = ({ courseId, offeringId }) => {
                       Delete
                     </button>
                   </div>
+                  <AssessmentSampleDocuments
+                    key={`${offeringId}-${assignment._id}`}
+                    assessmentType="ASSESS_ASSIGN"
+                    assessment={assignment}
+                    label={`Assignment ${assignment.assignmentInfo?.assignmentNumber || ''}`.trim()}
+                    offeringId={offeringId}
+                    courseFiles={sampleFiles}
+                    readOnly={samplesReadOnly}
+                    onFilesChanged={fetchSampleFiles}
+                  />
                 </div>
               );
             })
+          )}
+          {offeringId && (
+            <LegacyAssessmentSamples
+              assessmentType="ASSESS_ASSIGN"
+              offeringId={offeringId}
+              courseFiles={sampleFiles}
+              readOnly={samplesReadOnly}
+              onFilesChanged={fetchSampleFiles}
+            />
           )}
         </div>
       </div>

@@ -225,8 +225,10 @@ const verifyGoogleDriveAccess = async (req, res, next) => {
 const listOfferingFiles = async (req, res, next) => {
   try {
     const { offeringId } = req.params;
-    const documentType = req.query?.documentType;
-    const files = await courseFileService.listOfferingFiles(offeringId, req.user, documentType);
+    const { documentType, assessmentType, assessmentId } = req.query || {};
+    const files = assessmentType !== undefined || assessmentId !== undefined
+      ? await courseFileService.listOfferingFiles(offeringId, req.user, documentType, { assessmentType, assessmentId })
+      : await courseFileService.listOfferingFiles(offeringId, req.user, documentType);
     return sendSuccess(res, files, 'Course files retrieved successfully.');
   } catch (err) {
     next(err);
@@ -481,6 +483,20 @@ const uploadOfferingDocument = async (req, res, next) => {
         user: req.user,
       });
       return sendSuccess(res, result, 'Exam document uploaded to Google Drive successfully.');
+    }
+
+    if (typeof documentType === 'string' && Object.hasOwn(CourseFile.ASSESSMENT_SAMPLE_TYPES, documentType)) {
+      if (req.files?.length !== 1 || req.file?.fieldname !== 'file' || req.body.bufferBase64 !== undefined) {
+        return sendError(res, 'Upload exactly one document using the multipart file field.', 400);
+      }
+      const result = await courseFileService.uploadAssessmentSample({
+        offeringId,
+        documentType,
+        assessmentId: req.body.assessmentId,
+        file: req.file,
+        user: req.user,
+      });
+      return sendSuccess(res, result, 'Student copy uploaded to Google Drive successfully.');
     }
 
     let buffer = null;

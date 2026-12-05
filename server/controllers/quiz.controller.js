@@ -412,6 +412,7 @@ const deleteQuiz = async (req, res, next) => {
           offeringId: offeringRef,
           documentType: 'ASSESS_QUIZ',
           assessmentId: quiz._id,
+          deletingAssessment: true,
           user: req.user,
         });
       } catch (driveErr) {

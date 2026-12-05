@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useParams, Link } from 'react-router-dom';
 import api from '../../api/axios';
 import useToast from '../../hooks/useToast';
@@ -14,8 +14,13 @@ import {
   syncAssignmentDocument,
   uploadOfferingDocument,
   getGoogleDriveStatus,
+  ASSESSMENT_SAMPLE_PANELS,
+  uploadAssessmentSample,
+  deleteCourseFile,
+  getUploadedSampleCount,
 } from '../../services/courseFile.service';
 import ExamUploadSection from '../../components/forms/Exam/ExamUploadSection';
+import AssessmentSampleDocuments, { LegacyAssessmentSamples } from '../../components/forms/Exam/AssessmentSampleDocuments';
 import Button from '../../components/common/Button';
 import StatusBadge from '../../components/common/StatusBadge';
 import Icon from '../../components/common/Icon';
@@ -98,6 +103,7 @@ const CourseFileChecklist = () => {
 
   // Stage 3 Google Drive state
   const [courseFiles, setCourseFiles] = useState([]);
+  const latestFileRefresh = useRef(0);
   const [loadingFiles, setLoadingFiles] = useState(false);
   const [driveFolder, setDriveFolder] = useState(null);
   const [syncingCIS, setSyncingCIS] = useState(false);
@@ -179,14 +185,19 @@ const CourseFileChecklist = () => {
   // Refresh offering files and checklist completion state
   const refreshFilesAndChecklist = useCallback(async () => {
     if (!offeringId) return;
+    const refresh = ++latestFileRefresh.current;
     try {
       setLoadingFiles(true);
       const [files, checklistRes, quizRes, assignRes] = await Promise.all([
         getOfferingFiles(offeringId),
-        api.get(`/checklist/offering/${offeringId}`),
+        api.get(`/checklist/offering/${offeringId}`).catch((err) => {
+          if (crossDepartmentView && err.response?.status === 403) return null;
+          throw err;
+        }),
         api.get(`/quizzes/offering/${offeringId}`).catch(() => ({ data: { data: { quizzes: [] } } })),
         api.get(`/assignments/offering/${offeringId}`).catch(() => ({ data: { data: { assignments: [] } } })),
       ]);
+      if (refresh !== latestFileRefresh.current) return;
       setCourseFiles(files || []);
       if (quizRes.data?.data?.quizzes) {
         setOfferingQuizzes(quizRes.data.data.quizzes);
@@ -195,7 +206,7 @@ const CourseFileChecklist = () => {
         setOfferingAssignments(assignRes.data.data.assignments);
       }
 
-      const saved = checklistRes.data?.data?.checklist;
+      const saved = checklistRes?.data?.data?.checklist;
       if (saved?.checklistItems && saved.checklistItems.length > 0) {
         setChecklist((prev) =>
           prev.map((item) => {
@@ -225,9 +236,9 @@ const CourseFileChecklist = () => {
     } catch (err) {
       console.warn('Could not refresh course files or checklist:', err?.message || err);
     } finally {
-      setLoadingFiles(false);
+      if (refresh === latestFileRefresh.current) setLoadingFiles(false);
     }
-  }, [offeringId]);
+  }, [offeringId, crossDepartmentView]);
 
   // Fetch initial checklist, offering details, drive status, and course files on mount
   useEffect(() => {
@@ -265,7 +276,10 @@ const CourseFileChecklist = () => {
 
           // Fetch offering-scoped checklist, files, and Google Drive connection status concurrently
           const [checklistRes, files, statusInfo, quizRes, assignRes] = await Promise.all([
-            api.get(`/checklist/offering/${validOfferingId}`),
+            api.get(`/checklist/offering/${validOfferingId}`).catch((err) => {
+              if (currentOffering?.__meta?.isCrossDepartmentView && err.response?.status === 403) return null;
+              throw err;
+            }),
             getOfferingFiles(validOfferingId).catch(() => []),
             getGoogleDriveStatus().catch(() => null),
             api.get(`/quizzes/offering/${validOfferingId}`).catch(() => ({ data: { data: { quizzes: [] } } })),
@@ -273,7 +287,7 @@ const CourseFileChecklist = () => {
           ]);
 
           loadedFiles = files || [];
-          checklistData = checklistRes.data?.data?.checklist;
+          checklistData = checklistRes?.data?.data?.checklist;
           setCourseFiles(loadedFiles);
           if (statusInfo && statusInfo.isConfigured) {
             setDriveFolder({
@@ -910,6 +924,18 @@ const CourseFileChecklist = () => {
                 const isAssignItem = item.formType === 'ASSESS_ASSIGN';
                 const isMidtermItem = item.formType === 'ASSESS_MID';
                 const isFinalItem = item.formType === 'ASSESS_FINAL';
+                const samplePanel = offeringId && String(offering?._id) === offeringId &&
+                  ASSESSMENT_SAMPLE_PANELS[item.formType];
+                const sampleExpanded = expandedExams[item.formType];
+                const individualSamples = isQuizItem || isAssignItem;
+                const sampleAssessments = individualSamples
+                  ? (isQuizItem ? offeringQuizzes : offeringAssignments)
+                    .filter((assessment) => String(assessment.courseOffering?._id || assessment.courseOffering) === offeringId)
+                  : [];
+                const samplesReadOnly = crossDepartmentView || offering?.__meta?.canModify !== true;
+                const sampleFiles = samplePanel
+                  ? courseFiles.filter((file) => String(file.courseOffering?._id || file.courseOffering) === offeringId)
+                  : [];
 
                 const midtermUploadedCount = isMidtermItem
                   ? MIDTERM_DOC_TYPES.filter((t) =>
@@ -1451,6 +1477,24 @@ const CourseFileChecklist = () => {
                           );
                         })()}
 
+                        {samplePanel && (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={sampleExpanded ? 'primary' : 'secondary'}
+                            icon="file"
+                            aria-expanded={Boolean(sampleExpanded)}
+                            onClick={() => toggleExpandExam(item.formType)}
+                          >
+                            <span>
+                              {individualSamples
+                                ? 'Student Copies'
+                                : `Student Copies (${getUploadedSampleCount(samplePanel.slots, sampleFiles)}/${samplePanel.slots.length})`}
+                            </span>
+                            <Icon name={sampleExpanded ? 'chevron-up' : 'chevron-down'} size={12} />
+                          </Button>
+                        )}
+
                         {/* Upload File Action (for standard non-exam items) */}
                         {item.formType !== 'LECTURES' && !isExamItem && (
                           <Button
@@ -1468,6 +1512,52 @@ const CourseFileChecklist = () => {
                       </div>
                     </td>
                   </tr>
+
+                  {samplePanel && sampleExpanded && (
+                    <tr key={`${item.id}-student-copies`}>
+                      <td colSpan={5} className="checklist-expanded-exam-cell">
+                        {individualSamples ? (
+                          <>
+                            {!sampleAssessments.length && <p>No assessments linked to this offering.</p>}
+                            {sampleAssessments.map((assessment) => (
+                              <AssessmentSampleDocuments
+                                key={`${offeringId}-${assessment._id}`}
+                                assessmentType={item.formType}
+                                assessment={assessment}
+                                label={isQuizItem
+                                  ? `Quiz ${assessment.quizInfo?.quizNumber || ''}`.trim()
+                                  : `Assignment ${assessment.assignmentInfo?.assignmentNumber || ''}`.trim()}
+                                offeringId={offeringId}
+                                courseFiles={sampleFiles}
+                                readOnly={samplesReadOnly}
+                                onFilesChanged={refreshFilesAndChecklist}
+                              />
+                            ))}
+                            <LegacyAssessmentSamples
+                              assessmentType={item.formType}
+                              offeringId={offeringId}
+                              courseFiles={sampleFiles}
+                              readOnly={samplesReadOnly}
+                              onFilesChanged={refreshFilesAndChecklist}
+                            />
+                          </>
+                        ) : (
+                          <ExamUploadSection
+                            key={`${offeringId}-${item.formType}`}
+                            examType={item.formType}
+                            title={samplePanel.title}
+                            slots={samplePanel.slots}
+                            offeringId={offeringId}
+                            courseFiles={sampleFiles}
+                            readOnly={samplesReadOnly}
+                            uploadDocument={uploadAssessmentSample}
+                            onDeleteDocument={deleteCourseFile}
+                            onUploadSuccess={refreshFilesAndChecklist}
+                          />
+                        )}
+                      </td>
+                    </tr>
+                  )}
 
                   {/* Expandable Midterm Exam Card */}
                   {isMidtermItem && expandedExams.MIDTERM && (

@@ -51,6 +51,7 @@ const quizSchema = new mongoose.Schema({
     ref: 'CourseOffering',
     default: null,
   },
+  sampleDeletionPending: { type: Boolean, select: false },
 
   /* ── Quiz Metadata ──────────────────────────────────────── */
   quizInfo: {

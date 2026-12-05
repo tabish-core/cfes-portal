@@ -30,6 +30,18 @@ const EXAM_DOCUMENT_TYPES = [
   ...FINAL_DOCUMENT_TYPES,
 ];
 
+const ASSESSMENT_SAMPLE_TYPES = Object.freeze({
+  QUIZ_BEST_COPY: ['Quizzes', 'Best'],
+  QUIZ_AVERAGE_COPY: ['Quizzes', 'Average'],
+  QUIZ_WORST_COPY: ['Quizzes', 'Worst'],
+  ASSIGNMENT_BEST_COPY: ['Assignments', 'Best'],
+  ASSIGNMENT_AVERAGE_COPY: ['Assignments', 'Average'],
+  ASSIGNMENT_WORST_COPY: ['Assignments', 'Worst'],
+  CCP_BEST_COPY: ['Class Project', 'Best'],
+  CCP_AVERAGE_COPY: ['Class Project', 'Average'],
+  CCP_WORST_COPY: ['Class Project', 'Worst'],
+});
+
 const DOCUMENT_TYPES = [
   'CIS',
   'CCR',
@@ -45,6 +57,7 @@ const DOCUMENT_TYPES = [
   'ASSESS_MID',
   'ASSESS_FINAL',
   ...EXAM_DOCUMENT_TYPES,
+  ...Object.keys(ASSESSMENT_SAMPLE_TYPES),
   'FMGR',
   'CLO',
   'GA',
@@ -146,6 +159,9 @@ const courseFileSchema = new mongoose.Schema(
       trim: true,
     },
 
+    // A sample replacement keeps this ID until the superseded Drive file is removed.
+    samplePreviousDriveFileId: { type: String, select: false },
+
     mimeType: {
       type: String,
       required: [true, 'MIME type is required'],
@@ -169,7 +185,8 @@ const courseFileSchema = new mongoose.Schema(
       default: true,
     },
 
-    // Used for multi-instance documents (e.g. 'Quiz 1', 'Assignment 2'). Empty string for canonical documents.
+    // Generated quiz/assignment files and their samples use the assessment ID.
+    // Offering-level documents can leave this empty.
     instanceName: {
       type: String,
       default: '',
@@ -219,3 +236,4 @@ module.exports.FILE_FORMATS = FILE_FORMATS;
 module.exports.MIDTERM_DOCUMENT_TYPES = MIDTERM_DOCUMENT_TYPES;
 module.exports.FINAL_DOCUMENT_TYPES = FINAL_DOCUMENT_TYPES;
 module.exports.EXAM_DOCUMENT_TYPES = EXAM_DOCUMENT_TYPES;
+module.exports.ASSESSMENT_SAMPLE_TYPES = ASSESSMENT_SAMPLE_TYPES;

@@ -11,6 +11,7 @@
  *  - Manages secure file streaming and download
  */
 const mongoose = require('mongoose');
+const { createHash } = require('node:crypto');
 const CourseFile = require('../models/CourseFile.model');
 const CIS = require('../models/CIS.model');
 const CourseChecklist = require('../models/CourseChecklist.model');
@@ -58,6 +59,14 @@ const MAX_LECTURE_FILE_SIZE = 25 * 1024 * 1024; // 25 MB
 
 const ALLOWED_EXAM_FORMATS = ['pdf', 'doc', 'docx'];
 const MAX_EXAM_FILE_SIZE = 25 * 1024 * 1024; // 25 MB
+const isAssessmentSample = (documentType) =>
+  typeof documentType === 'string' && Object.hasOwn(CourseFile.ASSESSMENT_SAMPLE_TYPES, documentType);
+const INDIVIDUAL_SAMPLE_GROUPS = {
+  ASSESS_QUIZ: { model: Quiz, prefix: 'QUIZ_', folderLabel: 'Quiz' },
+  ASSESS_ASSIGN: { model: Assignment, prefix: 'ASSIGNMENT_', folderLabel: 'Assignment' },
+};
+const individualSampleTypes = ({ prefix }) =>
+  Object.keys(CourseFile.ASSESSMENT_SAMPLE_TYPES).filter((type) => type.startsWith(prefix));
 
 
 /**
@@ -224,6 +233,7 @@ const resolveOfferingHierarchyFolder = async ({
   category = null,
   documentType = null,
   user = null,
+  persistOfferingFolder = true,
 }) => {
   let offering = preloadedOffering;
   if (!offering && offeringId) {
@@ -383,8 +393,9 @@ const resolveOfferingHierarchyFolder = async ({
   // Persist Tier 3 parent folder ID and URL to CourseOffering if not already matching
   const expectedFolderUrl = `https://drive.google.com/drive/folders/${offeringFolderId}`;
   if (
-    offering.googleDriveFolderId !== offeringFolderId ||
-    offering.googleDriveFolderUrl !== expectedFolderUrl
+    persistOfferingFolder &&
+    (offering.googleDriveFolderId !== offeringFolderId ||
+      offering.googleDriveFolderUrl !== expectedFolderUrl)
   ) {
     try {
       const targetOfferingId = offering._id || offeringId;
@@ -457,6 +468,11 @@ const syncOfferingDocument = async ({
   buffer,
   user,
 }) => {
+  if (isAssessmentSample(documentType)) {
+    const error = new Error('Student copies require a multipart file upload.');
+    error.statusCode = 400;
+    throw error;
+  }
   if (!buffer || !Buffer.isBuffer(buffer)) {
     const error = new Error('A valid file Buffer is required for synchronization.');
     error.statusCode = 400;
@@ -1646,6 +1662,211 @@ const uploadExamDocument = async ({ offeringId, documentType, file, user }) => {
   return courseFile;
 };
 
+const assessmentSampleConflict = () => Object.assign(
+  new Error('This student copy changed during the operation. Refresh and try again.'),
+  { statusCode: 409 }
+);
+
+const deleteAssessmentSampleDriveFile = async (driveFileId) => {
+  try {
+    await driveService.deleteFile(driveFileId);
+  } catch (cause) {
+    console.error(`Could not delete assessment sample Drive file ${driveFileId}:`, cause.message);
+    throw Object.assign(new Error('Google Drive could not remove the student copy. Try again.', { cause }), {
+      statusCode: 502,
+    });
+  }
+};
+
+const cleanPreviousSampleFile = async (sample) => {
+  if (!sample.samplePreviousDriveFileId) return;
+  await deleteAssessmentSampleDriveFile(sample.samplePreviousDriveFileId);
+  await CourseFile.updateOne(
+    { _id: sample._id, samplePreviousDriveFileId: sample.samplePreviousDriveFileId },
+    { $unset: { samplePreviousDriveFileId: 1 } }
+  );
+};
+
+const verifySampleAssessment = async (group, assessmentId, offeringId, { forUpload = false } = {}) => {
+  if (!mongoose.isObjectIdOrHexString(assessmentId)) {
+    throw Object.assign(new Error('A valid assessment ID is required for this student copy.'), { statusCode: 400 });
+  }
+  const assessment = await group.model.findById(assessmentId).select('courseOffering +sampleDeletionPending');
+  if (!assessment) {
+    throw Object.assign(new Error('Assessment not found.'), { statusCode: 404 });
+  }
+  if (String(assessment.courseOffering) !== String(offeringId)) {
+    throw Object.assign(new Error('Assessment is not linked to this course offering.'), { statusCode: 403 });
+  }
+  if (forUpload && assessment.sampleDeletionPending) throw assessmentSampleConflict();
+  return assessment;
+};
+
+const removeAssessmentSample = async (sample) => {
+  await cleanPreviousSampleFile(sample);
+  await deleteAssessmentSampleDriveFile(sample.googleDriveFileId);
+  const result = await CourseFile.deleteOne({ _id: sample._id, googleDriveFileId: sample.googleDriveFileId });
+  if (result.deletedCount !== 1) throw assessmentSampleConflict();
+};
+
+const uploadAssessmentSample = async ({ offeringId, documentType, assessmentId, file, user }) => {
+  if (!mongoose.isObjectIdOrHexString(offeringId) || !isAssessmentSample(documentType)) {
+    throw Object.assign(new Error('A valid offering ID and student copy type are required.'), { statusCode: 400 });
+  }
+  if (!user?._id) {
+    throw Object.assign(new Error('Sign in to upload a student copy.'), { statusCode: 401 });
+  }
+
+  const ext = (file?.originalname || '').trim().match(/\.([^.]+)$/)?.[1].toLowerCase();
+  const fileSize = file?.buffer?.length;
+  if (!Buffer.isBuffer(file?.buffer) || !fileSize) {
+    throw Object.assign(new Error('A non-empty document file is required.'), { statusCode: 400 });
+  }
+  if (Math.max(fileSize, file.size || 0) > MAX_EXAM_FILE_SIZE) {
+    throw Object.assign(new Error('File size exceeds the 25 MB limit.'), { statusCode: 400 });
+  }
+  const mime = file.mimetype?.toLowerCase();
+  const matchesFormat = mime === MIME_TYPES[ext] || mime === 'application/octet-stream' ||
+    (ext === 'doc' && mime === 'application/x-msword');
+  if (!ALLOWED_EXAM_FORMATS.includes(ext) || (mime && !matchesFormat)) {
+    throw Object.assign(new Error('Only PDF (.pdf) and Word (.doc, .docx) documents are supported.'), {
+      statusCode: 400,
+    });
+  }
+
+  const offering = await courseOfferingService.getOfferingById(offeringId, user);
+  const [category, label] = CourseFile.ASSESSMENT_SAMPLE_TYPES[documentType];
+  const group = Object.values(INDIVIDUAL_SAMPLE_GROUPS).find(({ prefix }) => documentType.startsWith(prefix));
+  const assessment = group && await verifySampleAssessment(group, assessmentId, offering._id, { forUpload: true });
+  const instanceName = assessment ? String(assessment._id) : '';
+  // The built-in _id index enforces a single slot even when the formats differ.
+  // Keep the existing CCP key and namespace individual samples separately.
+  const identity = assessment
+    ? `individual-assessment-sample:${offering._id}:${documentType}:${instanceName}`
+    : `assessment-sample:${offering._id}:${documentType}`;
+  const slotId = createHash('sha256')
+    .update(identity)
+    .digest('hex').slice(0, 24);
+  const slot = { _id: slotId, courseOffering: offering._id, documentType, ...(assessment && { instanceName }) };
+  const existing = await CourseFile.findOne(slot).select('+samplePreviousDriveFileId');
+  if (existing) await cleanPreviousSampleFile(existing);
+
+  const categoryFolderId = await module.exports.resolveOfferingHierarchyFolder({
+    offering, category, user, persistOfferingFolder: false,
+  });
+  const folderId = assessment
+    ? await driveService.getOrCreateFolder(`${group.folderLabel} ${instanceName}`, categoryFolderId, {
+      appProperties: { offeringId: String(offering._id), assessmentId: instanceName, category },
+      throwOnError: true,
+    })
+    : categoryFolderId;
+  const filename = `${label} Student Copy.${ext}`;
+  let upload;
+  try {
+    // Stage the replacement in a fresh file so the current version survives failures
+    // and competing uploads cannot overwrite each other's content.
+    upload = await driveService.uploadDocumentBuffer({
+      buffer: file.buffer, filename, mimeType: MIME_TYPES[ext], folderId,
+    });
+  } catch (cause) {
+    throw Object.assign(new Error(`Google Drive upload failed: ${cause.message}`, { cause }), {
+      statusCode: 502,
+      code: cause.code,
+    });
+  }
+
+  const metadata = {
+    fileFormat: ext,
+    filename: upload.name || filename,
+    googleDriveFileId: upload.fileId,
+    googleDriveFolderId: folderId,
+    googleDriveWebViewLink: upload.webViewLink || null,
+    googleDriveWebContentLink: upload.webContentLink || null,
+    mimeType: upload.mimeType || MIME_TYPES[ext],
+    sizeBytes: upload.sizeBytes || fileSize,
+    status: 'synced',
+    uploadedBy: user._id,
+  };
+
+  let saved;
+  try {
+    if (assessment) await verifySampleAssessment(group, instanceName, offering._id, { forUpload: true });
+    if (existing) {
+      saved = await CourseFile.findOneAndUpdate(
+        { ...slot, googleDriveFileId: existing.googleDriveFileId, version: existing.version, samplePreviousDriveFileId: null },
+        { $set: { ...metadata, samplePreviousDriveFileId: existing.googleDriveFileId }, $inc: { version: 1 } },
+        { new: true, runValidators: true }
+      );
+      if (!saved) throw assessmentSampleConflict();
+    } else {
+      saved = await CourseFile.create({
+        ...slot,
+        ...metadata,
+        course: offering.course._id || offering.course,
+        faculty: offering.faculty._id || offering.faculty,
+        semester: offering.semester._id || offering.semester,
+        section: offering.section || 'A',
+        isCanonical: true,
+        instanceName,
+        version: 1,
+      });
+    }
+  } catch (error) {
+    // A failed acknowledgment can follow a committed write. Verify the pointer
+    // before removing the staged file, including when another replacement has retired it.
+    let current;
+    try {
+      current = await CourseFile.findOne(slot).select('+samplePreviousDriveFileId');
+    } catch (cause) {
+      console.error(`Could not verify assessment sample ${slotId} for Drive file ${upload.fileId}:`, cause.message);
+      throw Object.assign(new Error('Could not verify whether the student copy was saved. Refresh and try again.', { cause }), {
+        statusCode: 503,
+      });
+    }
+    if (current?.googleDriveFileId === upload.fileId) {
+      const { samplePreviousDriveFileId, ...publicFile } = current.toObject();
+      saved = publicFile;
+    } else {
+      if (current?.samplePreviousDriveFileId !== upload.fileId) {
+        await deleteAssessmentSampleDriveFile(upload.fileId);
+      }
+      if (error.code === 11000) throw assessmentSampleConflict();
+      throw error;
+    }
+  }
+  if (assessment) {
+    try {
+      await verifySampleAssessment(group, instanceName, offering._id, { forUpload: true });
+    } catch (error) {
+      if ([403, 404, 409].includes(error.statusCode)) {
+        // Deletion can begin while Drive is uploading. Remove this version
+        // if it is still current, leaving any competing version to its writer.
+        const current = await CourseFile.findOne(slot).select('+samplePreviousDriveFileId');
+        if (current?.googleDriveFileId === upload.fileId) {
+          try {
+            await removeAssessmentSample(current);
+          } catch (cleanupError) {
+            if (cleanupError.statusCode !== 409) throw cleanupError;
+          }
+        }
+        throw assessmentSampleConflict();
+      }
+      throw error;
+    }
+  }
+  if (existing) {
+    try {
+      await cleanPreviousSampleFile({ _id: slotId, samplePreviousDriveFileId: existing.googleDriveFileId });
+    } catch (cause) {
+      throw Object.assign(
+        new Error('The replacement was saved. Removing the previous Drive file is pending and will retry on the next replacement or deletion.', { cause }),
+        { statusCode: cause.statusCode || 503 }
+      );
+    }
+  }
+  return saved;
+};
+
 /**
  * Deletes a course file from Google Drive and removes its database record.
  * If deleting a lecture file and no lecture files remain, sets checklist LECTURES completed to false.
@@ -1677,6 +1898,13 @@ const deleteCourseFile = async (fileId, user) => {
     throw error;
   }
   await courseOfferingService.getOfferingById(offeringId, user);
+
+  if (isAssessmentSample(courseFile.documentType)) {
+    const sample = await CourseFile.findOne({ _id: fileId }).select('+samplePreviousDriveFileId');
+    if (!sample || sample.googleDriveFileId !== courseFile.googleDriveFileId) throw assessmentSampleConflict();
+    await removeAssessmentSample(sample);
+    return { deleted: true, deletedFileId: fileId, filename: sample.filename, documentType: sample.documentType };
+  }
 
   // 1. Delete from Google Drive
   if (courseFile.googleDriveFileId) {
@@ -1747,12 +1975,27 @@ const deleteCourseFile = async (fileId, user) => {
  * @param {string} [documentType] - Optional documentType filter (e.g. 'LECTURES')
  * @returns {Promise<Array<Object>>}
  */
-const listOfferingFiles = async (offeringId, user, documentType = null) => {
+const listOfferingFiles = async (offeringId, user, documentType = null, { assessmentType, assessmentId } = {}) => {
   const offering = await courseOfferingService.getOfferingByIdForView(offeringId, user);
 
   const query = { courseOffering: offeringId };
   if (documentType) {
     query.documentType = documentType;
+  }
+  if (assessmentType !== undefined || assessmentId !== undefined) {
+    if (typeof assessmentType !== 'string' || !Object.hasOwn(INDIVIDUAL_SAMPLE_GROUPS, assessmentType)) {
+      throw Object.assign(new Error('A valid quiz or assignment sample category is required.'), { statusCode: 400 });
+    }
+    const group = INDIVIDUAL_SAMPLE_GROUPS[assessmentType];
+    const types = individualSampleTypes(group);
+    if (documentType && !types.includes(documentType)) {
+      throw Object.assign(new Error('Document type does not match the assessment category.'), { statusCode: 400 });
+    }
+    if (assessmentId !== undefined) {
+      const assessment = await verifySampleAssessment(group, assessmentId, offering._id);
+      query.instanceName = String(assessment._id);
+    }
+    if (!documentType) query.documentType = { $in: types };
   }
 
   const files = await CourseFile.find(query)
@@ -1772,7 +2015,7 @@ const listOfferingFiles = async (offeringId, user, documentType = null) => {
 
   if (isCrossDepartmentView) {
     return files.map((f) => ({
-      ...f,
+      ...(isAssessmentSample(f.documentType) && typeof f.toObject === 'function' ? f.toObject() : f),
       googleDriveWebViewLink: null,
       googleDriveWebContentLink: null,
     }));
@@ -2257,11 +2500,29 @@ const generateAndSyncAssignment = async ({ offeringId, assignmentId, user }) => 
  * @param {Object} params.user - Authenticated user
  * @returns {Promise<{ deleted: boolean, driveFileId?: string }>}
  */
-const deleteAssessmentFile = async ({ offeringId, documentType, assessmentId, user }) => {
+const deleteAssessmentFile = async ({ offeringId, documentType, assessmentId, user, deletingAssessment = false }) => {
   if (!offeringId || !assessmentId) return { deleted: false };
 
   // Verify offering authorization
   await courseOfferingService.getOfferingById(offeringId, user);
+
+  if (deletingAssessment) {
+    const group = INDIVIDUAL_SAMPLE_GROUPS[documentType];
+    const parent = await group.model.updateOne(
+      { _id: assessmentId, courseOffering: offeringId },
+      { $set: { sampleDeletionPending: true } },
+      { timestamps: false }
+    );
+    if (parent.matchedCount !== 1) throw assessmentSampleConflict();
+    const samples = await CourseFile.find({
+      courseOffering: offeringId,
+      documentType: { $in: individualSampleTypes(group) },
+      instanceName: String(assessmentId),
+    }).select('+samplePreviousDriveFileId');
+    for (const sample of samples) {
+      await removeAssessmentSample(sample);
+    }
+  }
 
   const courseFile = await CourseFile.findOne({
     courseOffering: offeringId,
@@ -2331,6 +2592,7 @@ module.exports = {
   getFinalFolderForOffering,
   updateExamChecklistStatus,
   uploadExamDocument,
+  uploadAssessmentSample,
   generateAndSyncQuiz,
   generateAndSyncAssignment,
   deleteAssessmentFile,

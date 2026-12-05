@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link, Navigate } from 'react-router-dom';
 import api from '../../api/axios';
 import Icon from '../../components/common/Icon';
@@ -15,7 +15,12 @@ import AttendanceRecordPage from '../../components/forms/Attendance/AttendanceRe
 import ClassProjectPage from '../../components/forms/CCP/ClassProjectPage';
 import LecturesPage from '../../components/forms/Lectures/LecturesPage';
 import ExamUploadSection from '../../components/forms/Exam/ExamUploadSection';
-import { getOfferingFiles } from '../../services/courseFile.service';
+import {
+  ASSESSMENT_SAMPLE_PANELS,
+  deleteCourseFile,
+  getOfferingFiles,
+  uploadAssessmentSample,
+} from '../../services/courseFile.service';
 
 import {
   FORM_TITLES,
@@ -30,12 +35,15 @@ const CourseForm = () => {
   const [offering, setOffering] = useState(null);
   const [loadingOffering, setLoadingOffering] = useState(Boolean(offeringId && offeringId !== 'undefined' && offeringId !== 'null'));
   const [examFiles, setExamFiles] = useState([]);
+  const [sampleFiles, setSampleFiles] = useState([]);
+  const sampleRequest = useRef(null);
 
   const isAttendance = formType === 'AR';
   const isProject = formType === 'ASSESS_PROJECT';
   const isLectures = formType === 'LECTURES';
   const isMidterm = formType === 'ASSESS_MID';
   const isFinal = formType === 'ASSESS_FINAL';
+  const samplePanel = isProject ? ASSESSMENT_SAMPLE_PANELS.ASSESS_PROJECT : null;
 
   const validOfferingId = offeringId && offeringId !== 'undefined' && offeringId !== 'null' ? offeringId : null;
   const validParamCourseId = paramCourseId && paramCourseId !== 'undefined' && paramCourseId !== 'null' ? paramCourseId : null;
@@ -49,6 +57,25 @@ const CourseForm = () => {
       console.warn('Could not load offering files for exam:', err);
     }
   }, [validOfferingId]);
+
+  const loadSampleFiles = useCallback(async () => {
+    const active = sampleRequest.current;
+    if (!active || active.offeringId !== validOfferingId) return;
+    const sequence = ++active.sequence;
+    try {
+      const files = await getOfferingFiles(validOfferingId);
+      if (sampleRequest.current === active && sequence === active.sequence) setSampleFiles(files || []);
+    } catch (err) {
+      console.warn('Could not load student copies:', err);
+    }
+  }, [validOfferingId]);
+
+  useEffect(() => {
+    if (!samplePanel || !validOfferingId) return;
+    sampleRequest.current = { offeringId: validOfferingId, sequence: 0 };
+    loadSampleFiles();
+    return () => { sampleRequest.current = null; };
+  }, [samplePanel, validOfferingId, loadSampleFiles]);
 
   useEffect(() => {
     if (!validOfferingId) return;
@@ -81,6 +108,7 @@ const CourseForm = () => {
   }, [validOfferingId, isMidterm, isFinal, loadExamFiles]);
 
   const activeCourseId = offering?.course?._id || validParamCourseId;
+  const samplesReadOnly = String(offering?._id) !== validOfferingId || offering?.__meta?.canModify !== true;
 
   // ── Weekly Plan (WP) Route Redirection ───────────────────────────
   // Weekly Plan is canonical data inside the Course Information Sheet (CIS).
@@ -155,9 +183,9 @@ const CourseForm = () => {
         ) : formType === 'CRR' ? (
           <CourseReviewReportTheoryPage courseId={activeCourseId} offeringId={validOfferingId} />
         ) : formType === 'ASSESS_QUIZ' ? (
-          <QuizManagementPage courseId={activeCourseId} offeringId={validOfferingId} />
+          <QuizManagementPage key={validOfferingId || activeCourseId} courseId={activeCourseId} offeringId={validOfferingId} samplesReadOnly={samplesReadOnly} />
         ) : formType === 'ASSESS_ASSIGN' ? (
-          <AssignmentManagementPage courseId={activeCourseId} offeringId={validOfferingId} />
+          <AssignmentManagementPage key={validOfferingId || activeCourseId} courseId={activeCourseId} offeringId={validOfferingId} samplesReadOnly={samplesReadOnly} />
         ) : formType === 'TIMETABLE' ? (
           <TimetablePage courseId={activeCourseId} offeringId={validOfferingId} />
         ) : isProject ? (
@@ -203,6 +231,21 @@ const CourseForm = () => {
               <span>Return to Course Forms</span>
             </Link>
           </div>
+        )}
+        {!loadingOffering && validOfferingId && samplePanel && (
+          <ExamUploadSection
+            key={`${validOfferingId}-${formType}`}
+            examType={formType}
+            title={samplePanel.title}
+            slots={samplePanel.slots}
+            offeringId={validOfferingId}
+            courseFiles={sampleFiles.filter((file) => String(file.courseOffering?._id || file.courseOffering) === validOfferingId)}
+            readOnly={samplesReadOnly}
+            uploadDocument={uploadAssessmentSample}
+            onDeleteDocument={deleteCourseFile}
+            onUploadSuccess={loadSampleFiles}
+            isCard={false}
+          />
         )}
       </div>
     </div>
