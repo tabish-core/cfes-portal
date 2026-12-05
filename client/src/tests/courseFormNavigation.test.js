@@ -1,20 +1,19 @@
 /**
  * courseFormNavigation.test.js — Regression and unit tests for Course Forms
- * navigation, breadcrumb hierarchy, URL resolution, and Weekly Plan (WP)
+ * navigation, URL resolution, and Weekly Plan (WP)
  * redirection to the canonical Course Information Sheet (CIS).
  */
 
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import {
   resolveChecklistUrl,
-  resolveTemplatesUrl,
   resolveFormTitle,
   FORM_TITLES,
   FORM_TEMPLATES,
   resolveTemplateLink,
   resolveWpRedirectUrl,
-  buildFormBreadcrumbs,
 } from '../services/courseNavigation.service.js';
 
 describe('1. CourseForm URL Resolution & Safety Guards', () => {
@@ -47,26 +46,9 @@ describe('1. CourseForm URL Resolution & Safety Guards', () => {
     assert.strictEqual(resolveChecklistUrl(null, null), '/faculty/dashboard');
   });
 
-  test('returns offering-scoped templates URL when valid offeringId is provided', () => {
-    const url = resolveTemplatesUrl('offering-789', 'course-abc');
-    assert.strictEqual(url, '/faculty/offering/offering-789/templates');
-  });
-
-  test('returns legacy course-scoped templates URL when only courseId is provided', () => {
-    const url = resolveTemplatesUrl(null, 'course-abc');
-    assert.strictEqual(url, '/faculty/course/course-abc/templates');
-  });
-
-  test('templates URL never outputs "undefined" or "null" in path', () => {
-    const urlUndef = resolveTemplatesUrl('undefined', 'course-abc');
-    assert.strictEqual(urlUndef, '/faculty/course/course-abc/templates');
-
-    const urlNull = resolveTemplatesUrl('null', 'null');
-    assert.strictEqual(urlNull, '/faculty/dashboard');
-  });
 });
 
-describe('2. Form Title Resolution for Breadcrumbs and Shell', () => {
+describe('2. Form Title Resolution', () => {
   test('maps CIS to "Course Information Sheet"', () => {
     assert.strictEqual(resolveFormTitle('CIS'), 'Course Information Sheet');
   });
@@ -178,23 +160,26 @@ describe('4. CourseTemplates Navigation & Form Links', () => {
   });
 });
 
-describe('5. Breadcrumb Hierarchy Verification', () => {
-  test('generates 3-step hierarchy: Checklist -> Forms -> Current Form', () => {
-    const crumbs = buildFormBreadcrumbs('offering-001', 'course-001', 'CIS');
-    assert.strictEqual(crumbs.length, 3);
-    assert.strictEqual(crumbs[0].label, 'Course Checklist');
-    assert.strictEqual(crumbs[0].url, '/faculty/offering/offering-001');
-    assert.strictEqual(crumbs[1].label, 'Course Forms');
-    assert.strictEqual(crumbs[1].url, '/faculty/offering/offering-001/templates');
-    assert.strictEqual(crumbs[2].label, 'Course Information Sheet');
-    assert.strictEqual(crumbs[2].isCurrent, true);
+describe('5. Shared Form Navigation', () => {
+  test('shows one checklist link, the current title, and offering context', async () => {
+    const form = await readFile(new URL('../pages/faculty/CourseForm.jsx', import.meta.url), 'utf8');
+    assert.match(form, /const checklistUrl = resolveChecklistUrl\(validOfferingId, validParamCourseId\)/);
+    assert.equal((form.match(/<Link\b/g) || []).length, 1);
+    assert.match(form, /<Link\s+to=\{checklistUrl\}[\s\S]*?<span>Back to Checklist<\/span>/);
+    assert.match(form, /<span className="cfes-form-nav-title">\{currentTitle\}<\/span>/);
+    assert.match(form, /cfes-form-context-section/);
   });
 
-  test('preserves legacy courseId across all breadcrumb destinations', () => {
-    const crumbs = buildFormBreadcrumbs(null, 'course-legacy', 'TIMETABLE');
-    assert.strictEqual(crumbs[0].url, '/faculty/course/course-legacy');
-    assert.strictEqual(crumbs[1].url, '/faculty/course/course-legacy/templates');
-    assert.strictEqual(crumbs[2].label, 'Timetable & Consulting Hours');
+  test('keeps the Attendance LMS link within the shared form shell', async () => {
+    const attendance = await readFile(new URL('../components/forms/Attendance/AttendanceRecordPage.jsx', import.meta.url), 'utf8');
+    assert.match(attendance, /Open LMS Attendance Portal/);
+    assert.doesNotMatch(attendance, /Back to Checklist|resolveChecklistUrl/);
+  });
+
+  test('keeps both bookmarked template picker routes', async () => {
+    const routes = await readFile(new URL('../App.jsx', import.meta.url), 'utf8');
+    assert.match(routes, /path="\/faculty\/offering\/:offeringId\/templates" element=\{<CourseTemplates \/>\}/);
+    assert.match(routes, /path="\/faculty\/course\/:courseId\/templates" element=\{<CourseTemplates \/>\}/);
   });
 });
 

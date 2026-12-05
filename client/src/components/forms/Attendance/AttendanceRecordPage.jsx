@@ -1,16 +1,13 @@
 import React from 'react';
-import { Link } from 'react-router-dom';
 import Icon from '../../common/Icon';
-import { resolveChecklistUrl } from '../../../services/courseNavigation.service';
 import './AttendanceRecordPage.css';
 
 /**
  * AttendanceRecordPage — Institutional Attendance Record guidance & LMS portal link.
  * Directs faculty to Iqra University's official LMS attendance system.
  */
-const AttendanceRecordPage = ({ courseId, offeringId }) => {
+const AttendanceRecordPage = () => {
   const lmsUrl = 'https://iulms.edu.pk/sic/AttendanceSheet.php';
-  const checklistUrl = resolveChecklistUrl(offeringId, courseId);
 
   return (
     <div className="cfes-ar-container">
@@ -73,18 +70,6 @@ const AttendanceRecordPage = ({ courseId, offeringId }) => {
               Ensure you select the matching semester and course section to verify student attendance records.
             </div>
           </div>
-        </div>
-
-        <div className="cfes-ar-footer-nav">
-          <Link
-            to={checklistUrl}
-            className="cfes-ar-back-link"
-            id="cfes-ar-back-to-checklist"
-            aria-label="Return to Course File Checklist"
-          >
-            <Icon name="chevron-left" size={14} />
-            <span>Back to Checklist</span>
-          </Link>
         </div>
       </div>
     </div>

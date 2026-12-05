@@ -53,7 +53,7 @@ const findLocalChrome = () => {
  * @returns {Promise<import('puppeteer-core').Browser>}
  */
 const launchBrowser = async () => {
-  if (process.env.NODE_ENV === 'production') {
+  if (process.env.NODE_ENV === 'production' && !process.env.CHROME_EXECUTABLE_PATH) {
     // Production: use @sparticuz/chromium (works on Render, Lambda, etc.)
     const chromium = require('@sparticuz/chromium');
     return puppeteer.launch({

@@ -1,10 +1,10 @@
-import React, { useState, useRef } from 'react';
+import React, { useState, useLayoutEffect, useRef } from 'react';
 import api from '../../api/axios';
 import useToast from '../../hooks/useToast';
 import { generateStudentTemplate, parseStudentExcel } from '../../services/obeStudentExcelService';
 import './OBEStudentImportModal.css';
 
-const OBEStudentImportModal = ({ courseId, isOpen, onClose, onImportSuccess, currentStudents = [] }) => {
+const OBEStudentImportModal = ({ courseId, offeringParams, isOpen, onClose, onImportSuccess, currentStudents = [] }) => {
   const toast = useToast();
   const [selectedFile, setSelectedFile] = useState(null);
   const [parsingError, setParsingError] = useState(null);
@@ -16,6 +16,12 @@ const OBEStudentImportModal = ({ courseId, isOpen, onClose, onImportSuccess, cur
   const [isImporting, setIsImporting] = useState(false);
   const [importResult, setImportResult] = useState(null);
   const fileInputRef = useRef(null);
+  const isMountedRef = useRef(true);
+
+  useLayoutEffect(() => {
+    isMountedRef.current = true;
+    return () => { isMountedRef.current = false; };
+  }, []);
 
   if (!isOpen) return null;
 
@@ -129,7 +135,8 @@ const OBEStudentImportModal = ({ courseId, isOpen, onClose, onImportSuccess, cur
         }))
       };
 
-      const { data } = await api.post(`/obe/${courseId}/students/import`, payload);
+      const { data } = await api.post(`/obe/${courseId}/students/import`, payload, { params: offeringParams });
+      if (!isMountedRef.current) return;
       setImportResult(data.data);
 
       if (importMode === 'replace') {
@@ -144,7 +151,7 @@ const OBEStudentImportModal = ({ courseId, isOpen, onClose, onImportSuccess, cur
       }
     } catch (err) {
       setParsingError(
-        err.response?.data?.error || 'Server error occurred while importing students.'
+        err.response?.data?.message || err.response?.data?.error || 'Server error occurred while importing students.'
       );
     } finally {
       setIsImporting(false);

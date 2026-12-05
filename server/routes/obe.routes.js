@@ -4,7 +4,7 @@ const {
   getStudents, createStudent, updateStudent, deleteStudent, importStudents,
   getAssessments, createAssessment, updateAssessment, deleteAssessment,
   addComponent, updateComponent, deleteComponent,
-  getMarks, saveMarksBulk, getResults, exportOBEExcel, syncFromCIS
+  getMarks, saveMarksBulk, getResults, exportOBEExcel, syncFromCIS, getOfferingReportStatus, previewOfferingReport
 } = require('../controllers/obe.controller');
 const { verifyToken } = require('../middlewares/auth.middleware');
 
@@ -12,6 +12,8 @@ const router = express.Router();
 
 // All OBE routes are protected
 router.use(verifyToken);
+router.get('/offering/:offeringId/report-status', getOfferingReportStatus);
+router.get('/offering/:offeringId/reports/:reportType/preview', previewOfferingReport);
 
 // Config routes
 router.route('/:courseId/config')

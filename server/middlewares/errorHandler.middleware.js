@@ -42,7 +42,7 @@ const errorHandler = (err, req, res, next) => {
       ? 'Internal server error'
       : err.message;
 
-  return sendError(res, message, status);
+  return sendError(res, message, status, err.publicCode);
 };
 
 module.exports = errorHandler;

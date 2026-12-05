@@ -64,6 +64,7 @@ const DOCUMENT_TYPES = [
   'CRR',
   'TECH',
   'DESIGN',
+  'CEA',
   'OTHER',
 ];
 
@@ -192,6 +193,9 @@ const courseFileSchema = new mongoose.Schema(
       default: '',
       trim: true,
     },
+
+    // Legacy files can lack provenance. New syncs distinguish generated renditions from uploads.
+    source: { type: String, enum: ['generated', 'upload'] },
 
     status: {
       type: String,

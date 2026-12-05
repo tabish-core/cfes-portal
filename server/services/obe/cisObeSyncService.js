@@ -2,6 +2,7 @@ const ErrorResponse = require('../../utils/errorResponse');
 const CIS = require('../../models/CIS.model');
 const OBEConfiguration = require('../../models/OBEConfiguration.model');
 const OBEAssessment = require('../../models/OBEAssessment.model');
+const { MISSING_CIS } = require('./obeOfferingReports');
 
 // Map CIS categories to OBE categories
 const CATEGORY_MAP = {
@@ -36,12 +37,12 @@ const generateNextComponentNumber = (assessment, category) => {
  * Synchronizes CIS data (CLOs, grading policy, assessments) into OBE workspace.
  * Uses existing OBE architecture, ensures idempotency, and preserves student marks.
  */
-exports.syncCISData = async (courseId, facultyId) => {
+exports.syncCISData = async (courseId, facultyId, offeringCIS) => {
   // 1. Fetch CIS document
   // Sort by createdAt desc just in case there's multiple (though schema has unique index)
-  const cisDoc = await CIS.findOne({ course: courseId, faculty: facultyId }).sort({ createdAt: -1 });
+  const cisDoc = offeringCIS ?? await CIS.findOne({ course: courseId, faculty: facultyId }).sort({ createdAt: -1 });
   if (!cisDoc) {
-    throw new ErrorResponse('No Course Information Sheet (CIS) found for this course in your workspace.', 404);
+    throw Object.assign(new ErrorResponse(MISSING_CIS, 404), { publicCode: 'missing-cis' });
   }
 
   const resultSummary = {

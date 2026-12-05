@@ -3,6 +3,8 @@ const fs = require('fs');
 const path = require('path');
 const JSZip = require('jszip');
 const cheerio = require('cheerio');
+const CHART_WIDTH_COLUMNS = 6;
+const CHART_HEIGHT_ROWS = 18;
 
 const OBE_THEME = {
   darkBlue: { argb: 'FF2D578B' }, // A guess for the dark blue headers
@@ -39,6 +41,11 @@ const applyStyle = (cell, { bg, color, bold, border, align = 'center' }) => {
   }
 };
 
+const outcomeLabel = (code) => {
+  const digits = code.replace(/[^0-9]/g, '');
+  return digits ? Number(digits) : code;
+};
+
 /**
  * Generates the OBE Award List Excel workbook.
  *
@@ -50,7 +57,7 @@ const applyStyle = (cell, { bg, color, bold, border, align = 'center' }) => {
  * @param {Object} params.results - Calculated results from obeCalculationService
  * @returns {Promise<ExcelJS.Workbook>}
  */
-exports.generateOBEExcel = async ({ course, config, assessments, marks, results }) => {
+const buildOBEAwardList = ({ course, config, assessments, marks, results }) => {
   const workbook = new ExcelJS.Workbook();
   workbook.creator = 'CFES Portal';
   workbook.created = new Date();
@@ -252,8 +259,8 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
     { label: 'B+', value: config.grades?.BPlus || 81 },
     { label: 'B', value: config.grades?.B || 74 },
     { label: 'C+', value: config.grades?.CPlus || 67 },
-    { label: 'C', value: config.grades?.C || 60 },
-    { label: 'F', value: `<${config.grades?.C || 60}` }
+    { label: 'C', value: config.grades?.C ?? 60 },
+    { label: 'F', value: `<${config.grades?.C ?? 60}` }
   ];
 
   gradesArray.forEach((grade, idx) => {
@@ -389,9 +396,9 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
     return activeComps;
   };
 
-  const quizzesComps = processCategory('quizzes', 'Quizzes', config.assessments?.quizzes || 10);
-  const assignmentsComps = processCategory('assignments', 'Assignments & CCP', config.assessments?.assignments || 25);
-  const midTermComps = processCategory('midTerm', 'Mid Term', config.assessments?.midTerm || 25);
+  const quizzesComps = processCategory('quizzes', 'Quizzes', config.assessments?.quizzes ?? 10);
+  const assignmentsComps = processCategory('assignments', 'Assignments & CCP', config.assessments?.assignments ?? 25);
+  const midTermComps = processCategory('midTerm', 'Mid Term', config.assessments?.midTerm ?? 25);
 
   // Sessionals Column
   const sessionalsCol = currentTableCol;
@@ -402,13 +409,13 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
 
   sheet.mergeCells(tableStartRow + 2, sessionalsCol, tableStartRow + 4, sessionalsCol);
   const sessionalsWeight = sheet.getCell(tableStartRow + 2, sessionalsCol);
-  const sessWt = (config.assessments?.quizzes || 10) + (config.assessments?.assignments || 25);
+  const sessWt = (config.assessments?.quizzes ?? 10) + (config.assessments?.assignments ?? 25);
   sessionalsWeight.value = `${sessWt}%`;
   styleSubHeader(sessionalsWeight);
 
   currentTableCol += 1;
 
-  const finalExamComps = processCategory('finalExam', 'Final Exam', config.assessments?.finalExam || 40);
+  const finalExamComps = processCategory('finalExam', 'Final Exam', config.assessments?.finalExam ?? 40);
 
   // Overall Total
   const overallTotalCol = currentTableCol;
@@ -458,17 +465,16 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
     applyStyle(cloTitle, { bg: OBE_THEME.darkBlue, color: OBE_THEME.white, bold: true, border: true });
 
     activeClos.forEach((clo, idx) => {
-      const cloNumText = clo.cloNumber.replace(/[^0-9]/g, '') || clo.cloNumber;
       const hCol = cloStartCol + idx;
 
       const pctCell = sheet.getCell(tableStartRow + 4, hCol);
-      pctCell.value = Number(cloNumText);
+      pctCell.value = outcomeLabel(clo.cloNumber);
       styleSubHeader(pctCell);
 
       sheet.getColumn(hCol).width = 7.5;
     });
 
-    horizontalCol = cloEndCol + 2; // Add a spacer
+    horizontalCol = Math.max(cloEndCol + 2, cloStartCol + 3); // Reserve the passing threshold cells.
   }
 
   // 2. GA % Table
@@ -493,17 +499,16 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
     applyStyle(gaPctTitle, { bg: OBE_THEME.darkBlue, color: OBE_THEME.white, bold: true, border: true });
 
     activeGas.forEach((ga, idx) => {
-      const gaNumText = ga.gaNumber.replace(/[^0-9]/g, '') || ga.gaNumber;
       const hCol = gaPctStartCol + idx;
 
       const pctCell = sheet.getCell(tableStartRow + 4, hCol);
-      pctCell.value = Number(gaNumText);
+      pctCell.value = outcomeLabel(ga.gaNumber);
       styleSubHeader(pctCell);
 
       sheet.getColumn(hCol).width = 7.5;
     });
 
-    horizontalCol = gaPctEndCol + 2; // Add a spacer
+    horizontalCol = Math.max(gaPctEndCol + 2, gaPctStartCol + 3);
   }
 
   // 3. GA Y/N Table
@@ -518,11 +523,10 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
     applyStyle(gaYnTitle, { bg: OBE_THEME.darkBlue, color: OBE_THEME.white, bold: true, border: true });
 
     activeGas.forEach((ga, idx) => {
-      const gaNumText = ga.gaNumber.replace(/[^0-9]/g, '') || ga.gaNumber;
       const hCol = gaYnStartCol + idx;
 
       const attyCell = sheet.getCell(tableStartRow + 4, hCol);
-      attyCell.value = Number(gaNumText);
+      attyCell.value = outcomeLabel(ga.gaNumber);
       styleSubHeader(attyCell);
 
       sheet.getColumn(hCol).width = 7.5;
@@ -537,6 +541,11 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
   // 3. Populate Student Data Rows
   let dataRow = tableStartRow + 5;
   const activeStudents = (results.students || []).filter(s => s.active !== false);
+  const markByCell = new Map();
+  for (const mark of marks) {
+    const key = `${mark.student}:${mark.componentId || mark.component}`;
+    if (!markByCell.has(key)) markByCell.set(key, mark.marks);
+  }
 
   activeStudents.forEach((student, index) => {
     // S/No, Reg, Name
@@ -560,14 +569,10 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
 
     const fillCategoryMarks = (components, categoryKey) => {
       components.forEach(comp => {
-        const markDoc = marks.find(m => m.student?.toString() === student.studentId?.toString() && (m.componentId || m.component)?.toString() === comp._id?.toString());
+        const mark = markByCell.get(`${student.studentId}:${comp._id}`);
         const cell = sheet.getCell(dataRow, currentColCounter);
 
-        if (markDoc && typeof markDoc.marks === 'number') {
-          cell.value = markDoc.marks;
-        } else {
-          cell.value = ''; // Genuinely blank
-        }
+        cell.value = typeof mark === 'number' ? mark : '';
         styleCell(cell);
         currentColCounter++;
       });
@@ -709,7 +714,7 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
     activeClos.forEach((clo, idx) => {
       const col = kpiCol + idx;
       const numC = sheet.getCell(kpiStartRow + 4, col);
-      numC.value = Number(clo.cloNumber.replace(/[^0-9]/g, '') || clo.cloNumber);
+      numC.value = outcomeLabel(clo.cloNumber);
       styleSubHeader(numC);
 
       const passData = (results.courseCLOPassing || []).find(c => c.cloNumber === clo.cloNumber);
@@ -746,7 +751,7 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
     activeGas.forEach((ga, idx) => {
       const col = kpiCol + idx;
       const numC = sheet.getCell(kpiStartRow + 4, col);
-      numC.value = Number(ga.gaNumber.replace(/[^0-9]/g, '') || ga.gaNumber);
+      numC.value = outcomeLabel(ga.gaNumber);
       styleSubHeader(numC);
 
       const passData = (results.courseGAPassing || []).find(g => g.gaNumber === ga.gaNumber);
@@ -761,8 +766,7 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
     });
   }
 
-  const chartHeightRows = 18;
-  const footerStartRow = chartStartRow + chartHeightRows + 5;
+  const footerStartRow = chartStartRow + CHART_HEIGHT_ROWS + 5;
 
   // Comments by Faculty
   const commentsLabelCell = sheet.getCell(footerStartRow, chartStartCol);
@@ -782,10 +786,49 @@ exports.generateOBEExcel = async ({ course, config, assessments, marks, results 
   const sigBox = sheet.getCell(footerStartRow + 6, chartStartCol + 3);
   applyStyle(sigBox, { bg: OBE_THEME.lightYellow, border: true });
 
-  const rawBuffer = await workbook.xlsx.writeBuffer();
-  const finalBuffer = await injectNativeCharts(rawBuffer, cloChartRange, gaChartRange, chartStartRow, chartStartCol);
+  return {
+    workbook, sheet, logoPath, mappingStartCol, endMergeCol, legendStartCol, legendStartRow,
+    tableStartRow, studentEndRow: dataRow - 1, finalStudentCol,
+    cloChartRange, gaChartRange, chartStartRow, chartStartCol, footerStartRow,
+  };
+};
 
-  return finalBuffer;
+exports.buildOBEAwardList = buildOBEAwardList;
+function setReportPrintArea(reportType, { sheet, cloChartRange, gaChartRange, chartStartRow }) {
+  const wholeSheet = reportType === 'FMGR';
+  const chart = reportType === 'CLO' ? cloChartRange : gaChartRange;
+  if (!wholeSheet && !chart) throw new Error(`The ${reportType} chart is missing from the OBE workbook.`);
+
+  const chartLastColumn = ({ startCol, endCol }) => Math.max(endCol, startCol + CHART_WIDTH_COLUMNS - 1);
+  const lastChartRow = chartStartRow + CHART_HEIGHT_ROWS;
+  const charts = [cloChartRange, gaChartRange].filter(Boolean);
+  const lastColumn = wholeSheet ? Math.max(sheet.columnCount, ...charts.map(chartLastColumn)) : chartLastColumn(chart);
+  const lastRow = wholeSheet ? Math.max(sheet.rowCount, lastChartRow) : lastChartRow;
+  // ExcelJS adds the absolute column marker when writing _xlnm.Print_Area.
+  // Include the row marker here so Calc recognizes the range as a print area.
+  const firstCell = wholeSheet ? 'A$1' : `${numToCol(chart.startCol)}$${chart.catRow - 4}`;
+  sheet.pageSetup = {
+    ...sheet.pageSetup,
+    paperSize: wholeSheet ? 3 : 9, // Tabloid and A4, as used in the reference course file.
+    orientation: wholeSheet ? 'landscape' : 'portrait',
+    fitToPage: true,
+    fitToWidth: 1,
+    fitToHeight: 1,
+    horizontalCentered: !wholeSheet,
+    printArea: `${firstCell}:${numToCol(lastColumn)}$${lastRow}`,
+    margins: wholeSheet
+      ? { left: 0.3, right: 0.3, top: 0.7, bottom: 0.4, header: 0, footer: 0 }
+      : { left: 0.6, right: 0.6, top: 1, bottom: 0.6, header: 0, footer: 0 },
+  };
+}
+
+exports.generateOBEExcel = async (data, { reportType } = {}) => {
+  const layout = buildOBEAwardList(data);
+  const { workbook, cloChartRange, gaChartRange, chartStartRow } = layout;
+  if (reportType) setReportPrintArea(reportType, layout);
+  const rawBuffer = await workbook.xlsx.writeBuffer();
+  return injectNativeCharts(rawBuffer, reportType === 'GA' ? null : cloChartRange,
+    reportType === 'CLO' ? null : gaChartRange, chartStartRow);
 };
 
 function numToCol(n) {
@@ -878,7 +921,7 @@ function generateChartXml(title, catRange, valRange, xAxisTitle) {
 </c:chartSpace>`;
 }
 
-async function injectNativeCharts(buffer, cloRange, gaRange, startRow, startCol) {
+async function injectNativeCharts(buffer, cloRange, gaRange, startRow) {
   if (!cloRange && !gaRange) return buffer;
 
   const zip = await JSZip.loadAsync(buffer);
@@ -913,7 +956,7 @@ async function injectNativeCharts(buffer, cloRange, gaRange, startRow, startCol)
 
     $rels('Relationships').append(`<Relationship Id="${rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart" Target="../charts/${chartFilename}"/>`);
 
-    const colEnd = colStart + 6;
+    const colEnd = colStart + CHART_WIDTH_COLUMNS;
 
     $drawing('xdr\\:wsDr').append(`
       <xdr:twoCellAnchor>
@@ -926,7 +969,7 @@ async function injectNativeCharts(buffer, cloRange, gaRange, startRow, startCol)
         <xdr:to>
           <xdr:col>${colEnd}</xdr:col>
           <xdr:colOff>0</xdr:colOff>
-          <xdr:row>${startRow + 18}</xdr:row>
+          <xdr:row>${startRow + CHART_HEIGHT_ROWS}</xdr:row>
           <xdr:rowOff>0</xdr:rowOff>
         </xdr:to>
         <xdr:graphicFrame macro="">
@@ -962,7 +1005,7 @@ async function injectNativeCharts(buffer, cloRange, gaRange, startRow, startCol)
     const ctStr = await ctFile.async('string');
     const $ct = cheerio.load(ctStr, { xmlMode: true });
     if (cloRange) $ct('Types').append(`<Override PartName="/xl/charts/chart1.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
-    if (gaRange) $ct('Types').append(`<Override PartName="/xl/charts/chart2.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
+    if (gaRange) $ct('Types').append(`<Override PartName="/xl/charts/chart${cloRange ? 2 : 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`);
     zip.file('[Content_Types].xml', $ct.xml());
   }
 

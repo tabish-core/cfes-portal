@@ -56,6 +56,7 @@ router.get('/google/verify', flexibleAuth, courseFileController.verifyGoogleDriv
 
 // 5. List all synchronized files for an offering
 router.get('/offering/:offeringId', flexibleAuth, courseFileController.listOfferingFiles);
+router.get('/offering/:offeringId/combined-pdf', verifyToken, courseFileController.downloadCombinedCourseFile);
 
 // 6. Generate and synchronize CIS (Course Information Sheet) to Google Drive
 router.post('/sync/cis/:offeringId', flexibleAuth, courseFileController.syncCISDocument);

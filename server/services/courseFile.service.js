@@ -465,6 +465,7 @@ const syncOfferingDocument = async ({
   documentType,
   fileFormat,
   instanceName = '',
+  source = 'generated',
   buffer,
   user,
 }) => {
@@ -551,6 +552,7 @@ const syncOfferingDocument = async ({
     existingRecord.version += 1;
     existingRecord.uploadedBy = user._id;
     existingRecord.status = 'synced';
+    existingRecord.source = source;
     try {
       courseFile = await existingRecord.save();
     } catch (saveErr) {
@@ -582,6 +584,7 @@ const syncOfferingDocument = async ({
         isCanonical: !cleanInstance,
         instanceName: cleanInstance,
         status: 'synced',
+        source,
         uploadedBy: user._id,
       });
     } catch (createErr) {
@@ -602,6 +605,7 @@ const syncOfferingDocument = async ({
           concurrentRecord.version = (concurrentRecord.version || 1) + 1;
           concurrentRecord.uploadedBy = user._id;
           concurrentRecord.status = 'synced';
+          concurrentRecord.source = source;
           courseFile = await concurrentRecord.save();
         } else {
           throw createErr;
@@ -2212,6 +2216,7 @@ const generateAndSyncQuiz = async ({ offeringId, quizId, user }) => {
     existingRecord.version = (existingRecord.version || 1) + 1;
     existingRecord.uploadedBy = user._id;
     existingRecord.status = 'synced';
+    existingRecord.source = 'generated';
     try {
       courseFile = await existingRecord.save();
     } catch (saveErr) {
@@ -2243,6 +2248,7 @@ const generateAndSyncQuiz = async ({ offeringId, quizId, user }) => {
         isCanonical: false,
         instanceName: quizId.toString(),
         status: 'synced',
+        source: 'generated',
         uploadedBy: user._id,
       });
     } catch (createErr) {
@@ -2415,6 +2421,7 @@ const generateAndSyncAssignment = async ({ offeringId, assignmentId, user }) => 
     existingRecord.version = (existingRecord.version || 1) + 1;
     existingRecord.uploadedBy = user._id;
     existingRecord.status = 'synced';
+    existingRecord.source = 'generated';
     try {
       courseFile = await existingRecord.save();
     } catch (saveErr) {
@@ -2446,6 +2453,7 @@ const generateAndSyncAssignment = async ({ offeringId, assignmentId, user }) => 
         isCanonical: false,
         instanceName: assignmentId.toString(),
         status: 'synced',
+        source: 'generated',
         uploadedBy: user._id,
       });
     } catch (createErr) {

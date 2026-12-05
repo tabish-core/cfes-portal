@@ -1,6 +1,6 @@
 /**
  * courseNavigation.service.js — Shared course form navigation utilities,
- * breadcrumbs hierarchy, URL guards, and template mappings.
+ * URL guards and template mappings.
  */
 
 export const FORM_TITLES = {
@@ -11,6 +11,9 @@ export const FORM_TITLES = {
   AR: 'Attendance Record',
   LECTURES: 'Lectures',
   CCC: 'Course Completion Certificate',
+  FMGR: 'Final Marks and Grade Report',
+  CLO: 'Record of CLO Assessment',
+  GA: 'Record of GA Assessment',
   CRR: 'Course Review Report (Theory)',
   ASSESS_QUIZ: 'Quizzes',
   ASSESS_ASSIGN: 'Assignments',
@@ -83,19 +86,6 @@ export const resolveChecklistUrl = (offeringId, courseId) => {
 };
 
 /**
- * Returns a valid templates/forms selection URL.
- */
-export const resolveTemplatesUrl = (offeringId, courseId) => {
-  const validOffering = offeringId && offeringId !== 'undefined' && offeringId !== 'null' ? offeringId : null;
-  if (validOffering) return `/faculty/offering/${validOffering}/templates`;
-
-  const validCourse = courseId && courseId !== 'undefined' && courseId !== 'null' ? courseId : null;
-  if (validCourse) return `/faculty/course/${validCourse}/templates`;
-
-  return '/faculty/dashboard';
-};
-
-/**
  * Resolves destination link for a template card item.
  */
 export const resolveTemplateLink = (form, offeringId, courseId) => {
@@ -127,19 +117,4 @@ export const resolveWpRedirectUrl = (offeringId, courseId) => {
     return `/course/${validCourse}/form/CIS#weekly-plan`;
   }
   return '/faculty/dashboard';
-};
-
-/**
- * Constructs structured breadcrumb objects for Course Form navigation.
- */
-export const buildFormBreadcrumbs = (offeringId, courseId, formType) => {
-  const checklistUrl = resolveChecklistUrl(offeringId, courseId);
-  const templatesUrl = resolveTemplatesUrl(offeringId, courseId);
-  const currentTitle = resolveFormTitle(formType);
-
-  return [
-    { label: 'Course Checklist', url: checklistUrl },
-    { label: 'Course Forms', url: templatesUrl },
-    { label: currentTitle, isCurrent: true },
-  ];
 };

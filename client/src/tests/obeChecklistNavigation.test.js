@@ -49,7 +49,6 @@ describe('1. OBE Route & Offering Resolution Logic', () => {
   const resolveOBEContext = async ({
     offeringId,
     paramCourseId,
-    locationState,
     apiClient = mockApi,
     isMounted = () => true,
   }) => {
@@ -58,12 +57,6 @@ describe('1. OBE Route & Offering Resolution Logic', () => {
     let initError = null;
     let loading = true;
     let courseInfo = { courseName: '', courseCode: '', creditHours: '', type: '' };
-
-    if (locationState?.courseId && locationState.courseId !== 'undefined' && locationState.courseId !== 'null') {
-      resolvedCourseId = String(locationState.courseId);
-    } else if (paramCourseId && paramCourseId !== 'undefined' && paramCourseId !== 'null') {
-      resolvedCourseId = String(paramCourseId);
-    }
 
     const validOfferingId = offeringId && offeringId !== 'undefined' && offeringId !== 'null' ? offeringId : null;
     const validParamCourseId = paramCourseId && paramCourseId !== 'undefined' && paramCourseId !== 'null' ? paramCourseId : null;
@@ -82,7 +75,7 @@ describe('1. OBE Route & Offering Resolution Logic', () => {
         const off = data.data?.offering || data.offering;
         if (!isMounted()) return { resolvedCourseId, offering, initError, loading, courseInfo };
 
-        if (!off) {
+        if (!off || String(off._id) !== validOfferingId) {
           initError = 'Course offering not found.';
           loading = false;
           return { resolvedCourseId, offering, initError, loading, courseInfo };
@@ -178,31 +171,6 @@ describe('1. OBE Route & Offering Resolution Logic', () => {
     assert.equal(result.initError, null);
     // Should NOT have made an offering call
     assert.equal(mockCalls.length, 0);
-  });
-
-  test('location.state provides instant courseId initialization while offering loads', async () => {
-    const testOfferingId = '672000000000000000000002';
-    const stateCourseId = '671000000000000000000077';
-
-    mockResponses[`GET:/offerings/${testOfferingId}`] = {
-      data: {
-        success: true,
-        data: {
-          offering: {
-            _id: testOfferingId,
-            course: { _id: stateCourseId, courseCode: 'EE201' },
-          },
-        },
-      },
-    };
-
-    const result = await resolveOBEContext({
-      offeringId: testOfferingId,
-      paramCourseId: undefined,
-      locationState: { courseId: stateCourseId },
-    });
-
-    assert.equal(result.resolvedCourseId, stateCourseId);
   });
 
   test('back button returns to /faculty/offering/:offeringId when offeringId is present', () => {

@@ -9,7 +9,7 @@
   box-sizing: border-box;
 }
 
-/* ── Top Navigation & Breadcrumb Bar ──────────────────────── */
+/* ── Form navigation ──────────────────────────────────────── */
 .cfes-form-nav-bar {
   display: flex;
   align-items: center;
@@ -58,39 +58,8 @@
   outline-offset: 2px;
 }
 
-.cfes-form-breadcrumbs {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
+.cfes-form-nav-title {
   font-size: var(--cfes-font-sm, 0.8125rem);
-  color: var(--cfes-slate-500, #64748b);
-  flex-wrap: wrap;
-}
-
-.cfes-form-crumb-link {
-  color: var(--cfes-slate-600, #475569);
-  text-decoration: none;
-  font-weight: 500;
-  transition: color 0.15s ease;
-}
-
-.cfes-form-crumb-link:hover {
-  color: var(--cfes-navy-800, #1a237e);
-  text-decoration: underline;
-}
-
-.cfes-form-crumb-link:focus-visible {
-  outline: 2px solid var(--cfes-navy-600, #303f9f);
-  outline-offset: 2px;
-}
-
-.cfes-form-crumb-sep {
-  color: var(--cfes-slate-400, #94a3b8);
-  display: inline-flex;
-  align-items: center;
-}
-
-.cfes-form-crumb-current {
   color: var(--cfes-slate-900, #0f172a);
   font-weight: 600;
 }

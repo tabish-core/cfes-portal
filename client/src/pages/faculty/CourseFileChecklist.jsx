@@ -2,8 +2,11 @@ import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import { useParams, Link } from 'react-router-dom';
 import api from '../../api/axios';
 import useToast from '../../hooks/useToast';
+import { resolveTemplateLink } from '../../services/courseNavigation.service';
+import { OBE_REPORT_STEPS } from '../../services/obeWorkspace.service';
 import {
   getOfferingFiles,
+  downloadCombinedCourseFile,
   syncCISDocument,
   syncCCRDocument,
   syncTimetableDocument,
@@ -139,6 +142,23 @@ const CourseFileChecklist = () => {
 
   const toast = useToast();
   const [loading, setLoading] = useState(false);
+  const [downloadingCombinedPdf, setDownloadingCombinedPdf] = useState(false);
+  const [combinedPdfError, setCombinedPdfError] = useState('');
+  const [obeStatus, setObeStatus] = useState(null);
+
+  useEffect(() => {
+    if (!offeringId || offeringId === 'undefined' || offeringId === 'null') return;
+    const request = new AbortController();
+    api.get(`/obe/offering/${offeringId}/report-status`, { signal: request.signal })
+      .then(({ data }) => setObeStatus({ offeringId, ...data.data }))
+      .catch((err) => {
+        if (!request.signal.aborted) {
+          setObeStatus({ offeringId, error: err.response?.data?.message || 'Could not check OBE report readiness.' });
+        }
+      });
+    return () => request.abort();
+  }, [offeringId]);
+  const currentObeStatus = obeStatus?.offeringId === offeringId ? obeStatus : null;
 
   // Group synchronized files by documentType
   const filesByDocType = useMemo(() => {
@@ -169,7 +189,7 @@ const CourseFileChecklist = () => {
     if (isFinalDone) syncedTypes.add('ASSESS_FINAL');
 
     const validFormTypes = new Set(
-      INITIAL_CHECKLIST.filter((i) => i.formType).map((i) => i.formType)
+      INITIAL_CHECKLIST.filter((i) => i.formType && !OBE_REPORT_STEPS[i.formType]).map((i) => i.formType)
     );
     let count = 0;
     validFormTypes.forEach((ft) => {
@@ -179,7 +199,7 @@ const CourseFileChecklist = () => {
   }, [courseFiles]);
 
   const totalChecklistItemsCount = useMemo(() => {
-    return INITIAL_CHECKLIST.filter((i) => i.type === 'item' || i.type === 'sub-item').length;
+    return INITIAL_CHECKLIST.filter((i) => (i.type === 'item' || i.type === 'sub-item') && !OBE_REPORT_STEPS[i.formType]).length;
   }, []);
 
   // Refresh offering files and checklist completion state
@@ -210,7 +230,7 @@ const CourseFileChecklist = () => {
       if (saved?.checklistItems && saved.checklistItems.length > 0) {
         setChecklist((prev) =>
           prev.map((item) => {
-            if (item.type === 'separator' || item.type === 'group-header') return item;
+            if (item.type === 'separator' || item.type === 'group-header' || OBE_REPORT_STEPS[item.formType]) return item;
             if (item.formType === 'CIS') {
               const cisMatch = saved.checklistItems.find((s) => s.type === 'CIS');
               const wpMatch = saved.checklistItems.find((s) => s.type === 'WP');
@@ -334,7 +354,7 @@ const CourseFileChecklist = () => {
             // Merge saved completion states into the UI checklist structure
             setChecklist((prev) =>
               prev.map((item) => {
-                if (item.type === 'separator' || item.type === 'group-header') return item;
+                if (item.type === 'separator' || item.type === 'group-header' || OBE_REPORT_STEPS[item.formType]) return item;
                 if (item.formType === 'CIS') {
                   const cisMatch = saved.checklistItems.find((s) => s.type === 'CIS');
                   const wpMatch = saved.checklistItems.find((s) => s.type === 'WP');
@@ -401,7 +421,9 @@ const CourseFileChecklist = () => {
         .map((item) => ({
           name: item.name,
           type: item.formType,
-          completed: item.completed,
+          completed: OBE_REPORT_STEPS[item.formType]
+            ? currentObeStatus?.reports?.[item.formType]?.ready === true
+            : item.completed,
         }));
 
       await api.post('/checklist', {
@@ -417,6 +439,18 @@ const CourseFileChecklist = () => {
       toast.error(err.response?.data?.message || 'Failed to save checklist.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCombinedPdfDownload = async () => {
+    setDownloadingCombinedPdf(true);
+    setCombinedPdfError('');
+    try {
+      await downloadCombinedCourseFile(offeringId, courseInfo.courseCode);
+    } catch (error) {
+      setCombinedPdfError(error.message);
+    } finally {
+      setDownloadingCombinedPdf(false);
     }
   };
 
@@ -735,6 +769,18 @@ const CourseFileChecklist = () => {
           )}
         </div>
         <div className="checklist-header-actions">
+          {offeringId && String(offering?._id) === offeringId && !crossDepartmentView && (
+            <Button
+              variant="secondary"
+              className="checklist-download-pdf"
+              icon="download"
+              isLoading={downloadingCombinedPdf}
+              aria-busy={downloadingCombinedPdf}
+              onClick={handleCombinedPdfDownload}
+            >
+              {downloadingCombinedPdf ? 'Generating combined PDF…' : 'Download Combined PDF'}
+            </Button>
+          )}
           {driveFolder?.isConfigured && driveFolder?.folderId && (
             <a
               href={`https://drive.google.com/drive/folders/${driveFolder.folderId}`}
@@ -764,6 +810,10 @@ const CourseFileChecklist = () => {
           </Link>
         </div>
       </div>
+
+      {combinedPdfError && (
+        <p className="checklist-pdf-error" role="alert">{combinedPdfError}</p>
+      )}
 
       {loading && (
         <div
@@ -914,6 +964,32 @@ const CourseFileChecklist = () => {
                 // Checkable row (item or sub-item)
                 const isSubItem = item.type === 'sub-item';
                 if (!isSubItem) serialNo++;
+
+                if (OBE_REPORT_STEPS[item.formType]) {
+                  const report = currentObeStatus?.reports?.[item.formType];
+                  const message = report?.message || currentObeStatus?.error ||
+                    (!offeringId ? 'Open this checklist from a specific offering to check OBE reports.' : '');
+                  return (
+                    <tr key={item.id}>
+                      <td style={{ textAlign: 'center' }}>{serialNo}</td>
+                      <td>
+                        <Link className="checklist-item-title" to={resolveTemplateLink(item, offeringId, activeCourseId)}>
+                          {item.name}
+                        </Link>
+                      </td>
+                      <td style={{ textAlign: 'center' }}>
+                        <StatusBadge
+                          variant={report?.ready ? 'success' : 'neutral'}
+                          label={report?.ready ? 'Ready' : currentObeStatus?.code || !report
+                            ? message ? 'Unavailable' : 'Checking…' : 'Incomplete'}
+                        />
+                      </td>
+                      <td colSpan={2} style={currentObeStatus?.code === 'missing-cis' ? { color: 'var(--cfes-slate-600)' } : undefined}>
+                        {message}
+                      </td>
+                    </tr>
+                  );
+                }
 
                 // Matching synchronized files for this documentType
                 const matchingFiles = filesByDocType[item.formType] || [];

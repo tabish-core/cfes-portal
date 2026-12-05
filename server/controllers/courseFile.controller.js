@@ -524,6 +524,7 @@ const uploadOfferingDocument = async (req, res, next) => {
       offeringId,
       documentType,
       fileFormat: fileFormat || 'pdf',
+      source: 'upload',
       instanceName: instanceName || '',
       buffer,
       user: req.user,
@@ -644,6 +645,21 @@ const downloadCourseFile = async (req, res, next) => {
     return stream.pipe(res);
   } catch (err) {
     next(err);
+  }
+};
+
+const downloadCombinedCourseFile = async (req, res, next) => {
+  const { generateCombinedCourseFile } = require('../services/combinedCourseFile.service');
+  const cancellation = new AbortController();
+  const cancel = () => cancellation.abort();
+  res.once('close', cancel);
+  try {
+    const { bytes, filename } = await generateCombinedCourseFile(req.params.offeringId, req.user, cancellation.signal);
+    return res.set('Cache-Control', 'private, no-store').attachment(filename).send(bytes);
+  } catch (error) {
+    if (!cancellation.signal.aborted) return next(error);
+  } finally {
+    res.off('close', cancel);
   }
 };
 
@@ -790,4 +806,5 @@ module.exports = {
   deleteCourseFile,
   viewCourseFile,
   downloadCourseFile,
+  downloadCombinedCourseFile,
 };

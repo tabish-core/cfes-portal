@@ -52,6 +52,17 @@
   padding-top: var(--cfes-space-2);
 }
 
+.cfes-btn.checklist-download-pdf {
+  background-color: var(--cfes-status-warning-solid);
+  border-color: var(--cfes-status-warning-solid);
+  color: var(--cfes-slate-900);
+}
+
+.cfes-btn.checklist-download-pdf:hover:not(:disabled) {
+  background-color: color-mix(in srgb, var(--cfes-status-warning-solid) 85%, var(--cfes-status-warning-text));
+  border-color: var(--cfes-status-warning-text);
+}
+
 /* ── Google Drive Synchronization Panel ────────────────────────────── */
 .checklist-drive-banner {
   background-color: var(--cfes-white);
@@ -388,5 +399,11 @@
   background-color: var(--cfes-slate-50);
   border-bottom: 1px solid var(--cfes-slate-200);
   border-top: 1px solid var(--cfes-slate-200);
+}
+
+.checklist-pdf-error {
+  margin: var(--cfes-space-3) 0;
+  color: var(--cfes-status-danger-text, #a12622);
+  overflow-wrap: anywhere;
 }
 

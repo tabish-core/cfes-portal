@@ -160,7 +160,7 @@ const storeRefreshToken = async (refreshToken, metadata = {}) => {
  *
  * @returns {Promise<import('googleapis').Auth.OAuth2Client>}
  */
-const getAuthenticatedClient = async () => {
+const getAuthenticatedClient = async ({ persistRefreshedToken = true } = {}) => {
   const oauth2Client = getOAuth2Client();
   const tokenInfo = await getStoredRefreshToken();
 
@@ -179,7 +179,7 @@ const getAuthenticatedClient = async () => {
 
   // Automatically update expiry/tokens if a new token event is fired
   oauth2Client.on('tokens', async (tokens) => {
-    if (tokens.refresh_token) {
+    if (persistRefreshedToken && tokens.refresh_token) {
       try {
         await storeRefreshToken(tokens.refresh_token, {
           expiryDate: tokens.expiry_date,

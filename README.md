@@ -184,6 +184,12 @@ npm run dev
 |----------|---------|-------------|
 | `VITE_API_BASE_URL` | `http://localhost:5000/api` | Base URL for Axios (not needed if using proxy) |
 
+### Combined Course File PDF runtime
+
+Build the backend with `server` as the Docker build context and `server/Dockerfile` as the Dockerfile. On Render, use the Docker runtime with `server` as the root directory and `./Dockerfile` as the Dockerfile path. The image includes Chromium, LibreOffice Writer, Calc and Impress, and fonts for the cover and Office conversions.
+
+For local development, install Chrome or Chromium and LibreOffice. Set `SOFFICE_PATH` to the LibreOffice executable if it is outside `PATH` (typically `C:\Program Files\LibreOffice\program\soffice.com` on Windows). Set `CHROME_EXECUTABLE_PATH` if the browser is outside the launcher's standard locations. The export endpoint uses the existing Google Drive connection.
+
 ---
 
 ## Key Dependencies

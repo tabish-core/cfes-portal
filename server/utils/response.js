@@ -20,8 +20,8 @@ const sendSuccess = (res, data = null, message = 'Success', statusCode = 200) =>
  * @param {string} message
  * @param {number} statusCode
  */
-const sendError = (res, message = 'Something went wrong', statusCode = 500) => {
-  return res.status(statusCode).json({ success: false, message, data: null });
+const sendError = (res, message = 'Something went wrong', statusCode = 500, code) => {
+  return res.status(statusCode).json({ success: false, message, data: null, ...(code ? { code } : {}) });
 };
 
 module.exports = { sendSuccess, sendError };

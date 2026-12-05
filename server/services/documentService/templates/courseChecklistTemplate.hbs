@@ -1,0 +1,94 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Course Folder Contents Checklist</title>
+  <style>
+    @page { size: Letter; margin: 0; }
+    * { box-sizing: border-box; }
+    body { margin: 0; color: #050505; font: 13.5pt Arial, 'Liberation Sans', sans-serif; }
+    main { width: 612pt; padding: 2pt 44pt 0; }
+    header { text-align: center; }
+    .brand { display: block; width: 172pt; height: 39pt; margin: 0 auto 4pt; }
+    .course { border-top: 3pt solid #803700; margin: 0 4pt; padding: 1pt 1pt 0; display: grid;
+      grid-template-columns: 62% 38%; gap: 3pt; text-align: left;
+      font: bold 12pt/13pt 'Times New Roman', 'Liberation Serif', serif; overflow-wrap: anywhere; }
+    .department { margin: 0; font: bold 20pt/23pt 'Times New Roman', 'Liberation Serif', serif;
+      text-transform: uppercase; }
+    h1 { margin: 0; color: #805d00; font: bold small-caps 19.2pt/24pt Arial, 'Liberation Sans', sans-serif; }
+    .semester { margin: 0 0 2pt; font: bold small-caps 21pt/24pt Arial, 'Liberation Sans', sans-serif; }
+    table { width: 100%; border-collapse: collapse; table-layout: fixed; border: .75pt solid; }
+    td { padding: 0 5.5pt; line-height: 17pt; vertical-align: top; }
+    .number, .status { text-align: center; width: 48pt; padding: 0; }
+    .number { border-right: .75pt solid; }
+    .status { border-left: .75pt solid; }
+    .course-rows tr + tr .label { border-top: .75pt solid; }
+    .notice { height: 18pt; line-height: 18pt; margin: 0; color: #805d00; text-align: center; font-style: italic; }
+    .notice::before { content: '■'; margin-right: 10pt; font-size: 9pt; font-style: normal; }
+    .assessment .label { padding-left: 23pt; position: relative; font-size: 13pt; line-height: 18pt; }
+    .assessment .label::before { content: '●'; position: absolute; left: 5pt; font-size: 10pt; }
+    .assessment .status { vertical-align: bottom; line-height: 18pt; }
+    .details { margin: 0; padding-left: 60pt; line-height: 19.5pt; }
+    .details li::marker { font-size: 7pt; }
+    footer { margin: 15pt 6pt 0; display: grid; grid-template-columns: 62% 38%; }
+    .signature { margin: 17pt 0 0 4pt; display: flex; gap: 8pt; align-items: baseline; }
+    .signature span { width: 133pt; height: 12pt; border-bottom: .75pt dashed; }
+  </style>
+</head>
+<body>
+  <main>
+    <header>
+      <img class="brand" src="data:image/png;base64,{{logo}}" alt="Iqra University">
+      <div class="course">
+        <div>Course Title: &nbsp; {{courseTitle}}</div>
+        <div>Course Code: &nbsp; {{courseCode}}</div>
+      </div>
+      <p class="department">{{department}}</p>
+      <h1>Theory Course Folder Contents Checklist</h1>
+      <p class="semester">({{semester}})</p>
+    </header>
+    <table class="course-rows" aria-label="Course documents">
+      {{#each courseRows}}
+        <tr><td class="number">{{number}}</td><td class="label">{{label}}</td><td class="status">[{{#if complete}}Y{{else}}N{{/if}}]</td></tr>
+      {{/each}}
+    </table>
+    <p class="notice">Attach Page Separator here</p>
+    <table aria-label="Assessment record">
+      <tr>
+        <td class="number" rowspan="6">7</td>
+        <td>Assessment Record (Best, average, and worst of each)</td>
+        <td class="status"></td>
+      </tr>
+      {{#each assessmentRows}}
+        <tr class="assessment">
+          <td class="label">{{label}}</td><td class="status">[{{#if complete}}Y{{else}}N{{/if}}]</td>
+        </tr>
+      {{/each}}
+    </table>
+    <p class="notice">Attach Page Separator here</p>
+    <table aria-label="Course reports">
+      {{#each reportRows}}
+        <tr><td class="number">{{number}}</td><td>{{label}}</td><td class="status">[{{#if complete}}Y{{else}}N{{/if}}]</td></tr>
+      {{/each}}
+    </table>
+    <p class="notice">Attach Page Separator here</p>
+    <table aria-label="Course effectiveness">
+      {{#each closingRows}}
+        <tr>
+          <td class="number">{{number}}</td>
+          <td>{{label}}
+            {{#if details}}
+              <ul class="details">{{#each details}}<li>{{this}}</li>{{/each}}</ul>
+            {{/if}}
+          </td>
+          <td class="status">[{{#if complete}}Y{{else}}N{{/if}}]</td>
+        </tr>
+      {{/each}}
+    </table>
+    <footer>
+      <div><strong>Course Instructor:</strong><div class="signature">Signature: <span></span></div></div>
+      <div><strong>Checked by:</strong><div class="signature">Signature: <span></span></div></div>
+    </footer>
+  </main>
+</body>
+</html>

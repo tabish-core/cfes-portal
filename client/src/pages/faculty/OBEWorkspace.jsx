@@ -1,8 +1,9 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useLayoutEffect, useRef } from 'react';
 import { useParams, Link, useLocation } from 'react-router-dom';
 import api from '../../api/axios';
 import useToast from '../../hooks/useToast';
 import OBEStudentImportModal from '../../components/obe/OBEStudentImportModal';
+import { obeError, offeringCisUrl, readCisSyncResponse } from '../../services/obeWorkspace.service';
 import Icon from '../../components/common/Icon';
 import './OBEWorkspace.css';
 import './OBEMarksTable.css';
@@ -19,28 +20,41 @@ const WORKFLOW_STEPS = [
 
 const OBEWorkspace = () => {
   const { offeringId, courseId: paramCourseId } = useParams();
+  const workspaceKey = offeringId ? `offering:${offeringId}` : `course:${paramCourseId}`;
+  return <Workspace key={workspaceKey} offeringId={offeringId} paramCourseId={paramCourseId} />;
+};
+
+const Workspace = ({ offeringId, paramCourseId }) => {
   const location = useLocation();
   const toast = useToast();
   const isMountedRef = useRef(true);
 
-  const [activeStep, setActiveStep] = useState('setup');
+  const [activeStep, setActiveStep] = useState(() => {
+    const requested = new URLSearchParams(location.search).get('step');
+    return WORKFLOW_STEPS.some(({ id }) => id === requested) ? requested : 'setup';
+  });
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [offering, setOffering] = useState(null);
   const [initError, setInitError] = useState(null);
+  const [missingCIS, setMissingCIS] = useState('');
+  const [stepError, setStepError] = useState(null);
+  const syncDisabled = Boolean(missingCIS || syncing || saving);
+  const isCisInstruction = stepError ? stepError.code === 'missing-cis' : Boolean(missingCIS);
 
-  const [resolvedCourseId, setResolvedCourseId] = useState(() => {
-    if (location.state?.courseId && location.state.courseId !== 'undefined' && location.state.courseId !== 'null') {
-      return String(location.state.courseId);
-    }
-    if (paramCourseId && paramCourseId !== 'undefined' && paramCourseId !== 'null') {
-      return String(paramCourseId);
-    }
-    return null;
-  });
-
-  const courseId = resolvedCourseId || (paramCourseId && paramCourseId !== 'undefined' && paramCourseId !== 'null' ? String(paramCourseId) : null);
+  const offeringCourseId = offering?.course?._id || offering?.course;
+  const courseId = offeringId
+    ? (String(offering?._id) === offeringId && offeringCourseId ? String(offeringCourseId) : null)
+    : (paramCourseId && paramCourseId !== 'undefined' && paramCourseId !== 'null' ? paramCourseId : null);
+  const offeringParams = offeringId ? { offeringId } : undefined;
+  const cisUrl = offeringCisUrl(offeringId, courseId);
+  const openStep = (step) => {
+    if (step === activeStep) return;
+    setStepError(null);
+    setLoading(step !== 'export' && (step !== 'mapping' || !configLoaded));
+    setActiveStep(step);
+  };
 
   const backUrl = offeringId && offeringId !== 'undefined' && offeringId !== 'null'
     ? `/faculty/offering/${offeringId}`
@@ -49,7 +63,7 @@ const OBEWorkspace = () => {
       : '/faculty/dashboard');
 
   // Track component mount status
-  useEffect(() => {
+  useLayoutEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
@@ -77,18 +91,19 @@ const OBEWorkspace = () => {
           if (active) {
             setLoading(true);
             setInitError(null);
+            setMissingCIS('');
+            setStepError(null);
           }
           const { data } = await api.get(`/offerings/${validOfferingId}`);
           const off = data.data?.offering || data.offering;
           if (!active) return;
 
-          if (!off) {
+          if (!off || String(off._id) !== validOfferingId) {
             setInitError('Course offering not found.');
             setLoading(false);
             return;
           }
 
-          setOffering(off);
           const c = off.course;
           const cId = c?._id || c;
 
@@ -108,16 +123,12 @@ const OBEWorkspace = () => {
             }));
           }
 
-          setResolvedCourseId(String(cId));
+          setOffering(off);
         } catch (err) {
           if (!active) return;
           console.error('Failed to load offering details for OBE:', err);
           setInitError(err.response?.data?.message || 'Failed to load course offering details.');
           setLoading(false);
-        }
-      } else if (validParamCourseId) {
-        if (active) {
-          setResolvedCourseId(validParamCourseId);
         }
       }
     };
@@ -137,6 +148,7 @@ const OBEWorkspace = () => {
   const [assessmentsConfig, setAssessmentsConfig] = useState({ quizzes: 10, assignments: 25, midTerm: 25, finalExam: 40 });
   const [grades, setGrades] = useState({ A: 88, BPlus: 81, B: 74, CPlus: 67, C: 60, F: 59 });
   const [kpiThreshold, setKpiThreshold] = useState(60);
+  const [configLoaded, setConfigLoaded] = useState(false);
 
   // --- Students State ---
   const [students, setStudents] = useState([]);
@@ -165,6 +177,8 @@ const OBEWorkspace = () => {
     if (!courseId) return;
 
     if (activeStep === 'setup') fetchConfig();
+    if (activeStep === 'mapping' && !configLoaded) fetchConfig();
+    if (activeStep === 'export') setLoading(false);
     if (activeStep === 'students') fetchStudents();
     if (activeStep === 'assessments') {
       fetchConfig().then(() => fetchAssessments());
@@ -173,10 +187,12 @@ const OBEWorkspace = () => {
       fetchMarksData();
     }
     if (activeStep === 'results') {
-      fetchResults();
+      const request = new AbortController();
+      fetchResults(request.signal);
+      return () => request.abort();
     }
     // eslint-disable-next-line
-  }, [courseId, activeStep]);
+  }, [courseId, offeringId, activeStep]);
 
   // Synchronize top and bottom horizontal scrollbars for marks table
   useEffect(() => {
@@ -255,16 +271,19 @@ const OBEWorkspace = () => {
   // ==========================================
   // CONFIG LOGIC
   // ==========================================
+  const showWorkspaceError = async (error, fallback) => {
+    const feedback = await obeError(error, fallback);
+    if (isMountedRef.current) toast.error(feedback.message);
+  };
+
   const fetchConfig = async () => {
-    if (!courseId) {
-      if (isMountedRef.current) setLoading(false);
-      return;
-    }
+    if (!courseId || !isMountedRef.current) return;
     try {
       if (isMountedRef.current) setLoading(true);
-      const { data } = await api.get(`/obe/${courseId}/config`);
+      const { data } = await api.get(`/obe/${courseId}/config`, { params: offeringParams });
       if (!isMountedRef.current) return;
       const config = data.data;
+      setMissingCIS(data.missingCIS || '');
 
       if (config.course) {
         setCourseInfo({
@@ -281,14 +300,16 @@ const OBEWorkspace = () => {
       if (config.assessments) setAssessmentsConfig(config.assessments);
       if (config.grades) setGrades(config.grades);
       if (config.kpiThreshold !== undefined) setKpiThreshold(config.kpiThreshold);
-    } catch {
-      if (isMountedRef.current) toast.error('Failed to load OBE configuration.');
+      setConfigLoaded(true);
+    } catch (err) {
+      await showWorkspaceError(err, 'Failed to load OBE configuration.');
     } finally {
       if (isMountedRef.current) setLoading(false);
     }
   };
 
   const handleSaveConfig = async () => {
+    if (!configLoaded) return;
     for (const clo of clos) {
       if (!clo.cloNumber.trim() || !clo.description.trim()) {
         return toast.error('All CLOs must have a valid number and description.');
@@ -310,27 +331,38 @@ const OBEWorkspace = () => {
 
     try {
       setSaving(true);
-      await api.post(`/obe/${courseId}/config`, { clos, gas, cloGaMapping, assessments: assessmentsConfig, grades, kpiThreshold: Number(kpiThreshold) });
-      toast.success('Configuration saved successfully!');
+      await api.post(`/obe/${courseId}/config`, { clos, gas, cloGaMapping, assessments: assessmentsConfig, grades, kpiThreshold: Number(kpiThreshold) }, { params: offeringParams });
+      if (isMountedRef.current) toast.success('Configuration saved successfully!');
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to save configuration.');
+      await showWorkspaceError(err, 'Failed to save configuration.');
     } finally {
       setSaving(false);
     }
   };
 
   const handleSyncFromCIS = async () => {
+    if (syncDisabled) return;
     if (!courseId) return toast.error('No course identifier available.');
     try {
       setSyncing(true);
-      const { data } = await api.post(`/obe/${courseId}/sync-from-cis`);
-      const summary = data.data;
+      setStepError(null);
+      const { data } = await api.post(`/obe/${courseId}/sync-from-cis`, {}, { params: offeringParams });
+      if (!isMountedRef.current) return;
+      const { summary, error } = readCisSyncResponse(data);
+      if (error) {
+        if (error.code === 'missing-cis') setMissingCIS(error.message);
+        setStepError(error);
+        return;
+      }
       toast.success(`CIS Synced! CLOs: ${summary.closSynced}, Assessments Created/Updated: ${summary.assessmentsCreated}/${summary.componentsUpdated}`);
       // Refresh config and assessments to reflect the new data
       await fetchConfig();
       await fetchAssessments();
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to sync from CIS.');
+      const error = await obeError(err, 'Failed to sync from CIS.');
+      if (!isMountedRef.current) return;
+      if (error.code === 'missing-cis') setMissingCIS(error.message);
+      setStepError(error);
     } finally {
       setSyncing(false);
     }
@@ -340,17 +372,14 @@ const OBEWorkspace = () => {
   // STUDENTS LOGIC
   // ==========================================
   const fetchStudents = async (silent = false) => {
-    if (!courseId) {
-      if (isMountedRef.current && !silent) setLoading(false);
-      return;
-    }
+    if (!courseId || !isMountedRef.current) return;
     try {
       if (!silent && isMountedRef.current) setLoading(true);
-      const { data } = await api.get(`/obe/${courseId}/students`);
+      const { data } = await api.get(`/obe/${courseId}/students`, { params: offeringParams });
       if (!isMountedRef.current) return;
       setStudents(data.data);
-    } catch {
-      if (isMountedRef.current) toast.error('Failed to load students.');
+    } catch (err) {
+      await showWorkspaceError(err, 'Failed to load students.');
     } finally {
       if (!silent && isMountedRef.current) setLoading(false);
     }
@@ -361,12 +390,13 @@ const OBEWorkspace = () => {
     if (!studentForm.registrationNo || !studentForm.studentName) return toast.error('Registration No and Name are required.');
     try {
       setSaving(true);
-      const { data } = await api.post(`/obe/${courseId}/students`, studentForm);
+      const { data } = await api.post(`/obe/${courseId}/students`, studentForm, { params: offeringParams });
+      if (!isMountedRef.current) return;
       setStudents([...students, data.data].sort((a, b) => a.registrationNo.localeCompare(b.registrationNo)));
       setStudentForm({ registrationNo: '', studentName: '' });
       toast.success('Student added successfully.');
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to add student.');
+      await showWorkspaceError(err, 'Failed to add student.');
     } finally {
       setSaving(false);
     }
@@ -375,11 +405,12 @@ const OBEWorkspace = () => {
   const handleDeleteStudent = async (studentId) => {
     if (!window.confirm('Are you sure you want to remove this student?')) return;
     try {
-      await api.delete(`/obe/${courseId}/students/${studentId}`);
+      await api.delete(`/obe/${courseId}/students/${studentId}`, { params: offeringParams });
+      if (!isMountedRef.current) return;
       setStudents(students.filter(s => s._id !== studentId));
       toast.success('Student removed successfully.');
-    } catch {
-      toast.error('Failed to remove student.');
+    } catch (err) {
+      await showWorkspaceError(err, 'Failed to remove student.');
     }
   };
 
@@ -387,13 +418,10 @@ const OBEWorkspace = () => {
   // ASSESSMENTS LOGIC
   // ==========================================
   const fetchAssessments = async () => {
-    if (!courseId) {
-      if (isMountedRef.current) setLoading(false);
-      return;
-    }
+    if (!courseId || !isMountedRef.current) return;
     try {
       if (isMountedRef.current) setLoading(true);
-      const { data } = await api.get(`/obe/${courseId}/assessments`);
+      const { data } = await api.get(`/obe/${courseId}/assessments`, { params: offeringParams });
       if (!isMountedRef.current) return;
       setAssessments(data.data);
       const initialForms = {};
@@ -401,8 +429,8 @@ const OBEWorkspace = () => {
         initialForms[a._id] = { title: '', maxMarks: '', cloNumber: clos.length > 0 ? clos[0].cloNumber : '' };
       });
       setComponentForms(initialForms);
-    } catch {
-      if (isMountedRef.current) toast.error('Failed to load assessments.');
+    } catch (err) {
+      await showWorkspaceError(err, 'Failed to load assessments.');
     } finally {
       if (isMountedRef.current) setLoading(false);
     }
@@ -417,13 +445,14 @@ const OBEWorkspace = () => {
         category: assessmentForm.category,
         title: assessmentForm.title,
         order: assessments.filter(a => a.category === assessmentForm.category).length
-      });
+      }, { params: offeringParams });
+      if (!isMountedRef.current) return;
       setAssessments([...assessments, data.data]);
       setComponentForms({ ...componentForms, [data.data._id]: { title: '', maxMarks: '', cloNumber: clos.length > 0 ? clos[0].cloNumber : '' } });
       setAssessmentForm({ category: assessmentForm.category, title: '' });
       toast.success('Assessment added successfully.');
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to add assessment.');
+      await showWorkspaceError(err, 'Failed to add assessment.');
     } finally {
       setSaving(false);
     }
@@ -432,11 +461,12 @@ const OBEWorkspace = () => {
   const handleDeleteAssessment = async (assessmentId) => {
     if (!window.confirm('Are you sure you want to remove this assessment?')) return;
     try {
-      await api.delete(`/obe/${courseId}/assessments/${assessmentId}`);
+      await api.delete(`/obe/${courseId}/assessments/${assessmentId}`, { params: offeringParams });
+      if (!isMountedRef.current) return;
       setAssessments(assessments.filter(a => a._id !== assessmentId));
       toast.success('Assessment removed successfully.');
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to remove assessment.');
+      await showWorkspaceError(err, 'Failed to remove assessment.');
     }
   };
 
@@ -454,12 +484,13 @@ const OBEWorkspace = () => {
 
     try {
       setSaving(true);
-      const { data } = await api.post(`/obe/${courseId}/assessments/${assessmentId}/components`, form);
+      const { data } = await api.post(`/obe/${courseId}/assessments/${assessmentId}/components`, form, { params: offeringParams });
+      if (!isMountedRef.current) return;
       setAssessments(assessments.map(a => a._id === assessmentId ? data.data : a));
       setComponentForms({ ...componentForms, [assessmentId]: { title: '', maxMarks: '', cloNumber: clos.length > 0 ? clos[0].cloNumber : '' } });
       toast.success('Component added successfully.');
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to add component.');
+      await showWorkspaceError(err, 'Failed to add component.');
     } finally {
       setSaving(false);
     }
@@ -468,11 +499,12 @@ const OBEWorkspace = () => {
   const handleDeleteComponent = async (assessmentId, componentId) => {
     if (!window.confirm('Are you sure you want to remove this component?')) return;
     try {
-      const { data } = await api.delete(`/obe/${courseId}/assessments/${assessmentId}/components/${componentId}`);
+      const { data } = await api.delete(`/obe/${courseId}/assessments/${assessmentId}/components/${componentId}`, { params: offeringParams });
+      if (!isMountedRef.current) return;
       setAssessments(assessments.map(a => a._id === assessmentId ? data.data : a));
       toast.success('Component removed successfully.');
-    } catch {
-      toast.error('Failed to remove component.');
+    } catch (err) {
+      await showWorkspaceError(err, 'Failed to remove component.');
     }
   };
 
@@ -487,9 +519,9 @@ const OBEWorkspace = () => {
     try {
       if (isMountedRef.current) setLoading(true);
       const [studentsRes, assessmentsRes, marksRes] = await Promise.all([
-        api.get(`/obe/${courseId}/students`),
-        api.get(`/obe/${courseId}/assessments`),
-        api.get(`/obe/${courseId}/marks`)
+        api.get(`/obe/${courseId}/students`, { params: offeringParams }),
+        api.get(`/obe/${courseId}/assessments`, { params: offeringParams }),
+        api.get(`/obe/${courseId}/marks`, { params: offeringParams })
       ]);
       if (!isMountedRef.current) return;
       setStudents(studentsRes.data.data);
@@ -501,8 +533,8 @@ const OBEWorkspace = () => {
       });
       setMarksData(loadedMarks);
       setOriginalMarks({ ...loadedMarks });
-    } catch {
-      if (isMountedRef.current) toast.error('Failed to load marks data.');
+    } catch (err) {
+      await showWorkspaceError(err, 'Failed to load marks data.');
     } finally {
       if (isMountedRef.current) setLoading(false);
     }
@@ -542,12 +574,13 @@ const OBEWorkspace = () => {
         return toast.success('No changes to save.');
       }
 
-      await api.put(`/obe/${courseId}/marks/bulk`, { marks: payload });
+      await api.put(`/obe/${courseId}/marks/bulk`, { marks: payload }, { params: offeringParams });
+      if (!isMountedRef.current) return;
       toast.success('Marks saved successfully!');
 
       setOriginalMarks({ ...marksData });
     } catch (err) {
-      toast.error(err.response?.data?.error || 'Failed to save marks.');
+      await showWorkspaceError(err, 'Failed to save marks.');
     } finally {
       setSaving(false);
     }
@@ -556,25 +589,28 @@ const OBEWorkspace = () => {
   // ==========================================
   // RESULTS LOGIC
   // ==========================================
-  const fetchResults = async () => {
+  const fetchResults = async (signal) => {
     if (!courseId) {
       if (isMountedRef.current) setLoading(false);
       return;
     }
     try {
       if (isMountedRef.current) setLoading(true);
-      // We also need config for column headers
-      const configRes = await api.get(`/obe/${courseId}/config`);
-      const res = await api.get(`/obe/${courseId}/results`);
-      if (!isMountedRef.current) return;
+      const res = await api.get(`/obe/${courseId}/results`, { params: offeringParams, signal });
+      const configRes = await api.get(`/obe/${courseId}/config`, { params: offeringParams, signal });
+      if (!isMountedRef.current || signal.aborted) return;
 
       setClos(configRes.data.data.clos || []);
       setGas(configRes.data.data.gas || []);
       setResultsData(res.data.data);
-    } catch {
-      if (isMountedRef.current) toast.error('Failed to load OBE results.');
+    } catch (err) {
+      const feedback = await obeError(err, 'Failed to load OBE results.');
+      if (isMountedRef.current && !signal.aborted) {
+        setResultsData(null);
+        setStepError(feedback);
+      }
     } finally {
-      if (isMountedRef.current) setLoading(false);
+      if (isMountedRef.current && !signal.aborted) setLoading(false);
     }
   };
 
@@ -593,7 +629,8 @@ const OBEWorkspace = () => {
           <button
             type="button"
             onClick={handleSyncFromCIS}
-            disabled={syncing || saving}
+            disabled={syncDisabled}
+            aria-describedby={missingCIS ? 'obe-cis-prerequisite' : undefined}
             className="btn-primary"
             style={{
               padding: '0.45rem 0.95rem',
@@ -603,7 +640,8 @@ const OBEWorkspace = () => {
               gap: '0.45rem',
               backgroundColor: '#10b981',
               borderColor: '#059669',
-              cursor: (syncing || saving) ? 'not-allowed' : 'pointer'
+              opacity: syncDisabled ? 0.55 : 1,
+              cursor: syncDisabled ? 'not-allowed' : 'pointer'
             }}
           >
             <Icon name="refresh" size={13} />
@@ -650,7 +688,7 @@ const OBEWorkspace = () => {
 
         {clos.length === 0 ? (
           <p style={{ color: 'var(--cfes-slate-500)', fontSize: '0.875rem', fontStyle: 'italic', margin: 0 }}>
-            No CLOs defined yet. Click &ldquo;+ Add CLO&rdquo; or &ldquo;Sync from CIS&rdquo; above.
+            {missingCIS ? 'No CLOs defined yet. Add a CLO or save the CIS to enable syncing.' : 'No CLOs defined yet. Click “+ Add CLO” or “Sync from CIS” above.'}
           </p>
         ) : (
           <div className="obe-config-list">
@@ -838,7 +876,7 @@ const OBEWorkspace = () => {
         <button
           type="button"
           onClick={handleSaveConfig}
-          disabled={saving}
+          disabled={saving || !configLoaded}
           className="btn-primary"
           style={{ padding: '0.65rem 1.75rem', fontSize: '0.9rem' }}
         >
@@ -859,7 +897,7 @@ const OBEWorkspace = () => {
           <button
             type="button"
             onClick={handleSaveConfig}
-            disabled={saving}
+            disabled={saving || !configLoaded}
             className="btn-primary"
             style={{ padding: '0.55rem 1.4rem', fontSize: '0.85rem' }}
           >
@@ -1609,7 +1647,7 @@ const OBEWorkspace = () => {
             <button
               key={step.id}
               type="button"
-              onClick={() => setActiveStep(step.id)}
+              onClick={() => openStep(step.id)}
               className={`obe-step-btn ${activeStep === step.id ? 'obe-step-btn--active' : ''}`}
             >
               <span>{step.label}</span>
@@ -1619,6 +1657,17 @@ const OBEWorkspace = () => {
         </nav>
 
         <main className={`obe-content-area ${activeStep === 'marks' ? 'obe-content-area--marks' : ''}`}>
+          {!initError && !loading && (stepError || (activeStep === 'setup' && missingCIS)) && (
+            <div id={missingCIS && activeStep === 'setup' ? 'obe-cis-prerequisite' : undefined} className="obe-section-card" role="alert">
+              <p style={isCisInstruction ? { color: 'var(--cfes-slate-600)' } : undefined}>{stepError?.message || missingCIS}</p>
+              {isCisInstruction && cisUrl && (
+                <Link to={cisUrl}>Open Course Information Sheet</Link>
+              )}
+              {stepError?.code === 'missing-config' && (
+                <button type="button" className="btn-secondary" onClick={() => openStep('setup')}>Open Course Setup</button>
+              )}
+            </div>
+          )}
           {initError ? (
             <div style={{ backgroundColor: 'var(--cfes-white)', borderRadius: 'var(--cfes-radius-lg)', padding: '3rem', textAlign: 'center', border: '1px solid var(--cfes-status-danger-border)' }}>
               <div style={{ color: 'var(--cfes-status-danger-solid)', fontSize: '1.25rem', fontWeight: 700, marginBottom: '0.75rem' }}>
@@ -1631,7 +1680,7 @@ const OBEWorkspace = () => {
                 Return to Course Checklist
               </Link>
             </div>
-          ) : loading ? (
+          ) : !courseId || loading ? (
             <div style={{ textAlign: 'center', padding: '3rem', color: 'var(--cfes-slate-500)', fontStyle: 'italic' }}>
               Loading OBE data...
             </div>
@@ -1662,7 +1711,9 @@ const OBEWorkspace = () => {
                   if (!courseId) return toast.error('No course identifier available.');
                   try {
                     setSaving(true);
-                    const response = await api.get(`/obe/${courseId}/export/excel`, { responseType: 'blob' });
+                    setStepError(null);
+                    const response = await api.get(`/obe/${courseId}/export/excel`, { responseType: 'blob', params: offeringParams });
+                    if (!isMountedRef.current) return;
                     const url = window.URL.createObjectURL(new Blob([response.data]));
                     const link = document.createElement('a');
                     link.href = url;
@@ -1670,9 +1721,10 @@ const OBEWorkspace = () => {
                     document.body.appendChild(link);
                     link.click();
                     link.remove();
+                    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
                     toast.success('Excel workbook downloaded successfully!');
-                  } catch {
-                    toast.error('Failed to export Excel workbook.');
+                  } catch (err) {
+                    setStepError(await obeError(err, 'Failed to export Excel workbook.'));
                   } finally {
                     setSaving(false);
                   }
@@ -1700,6 +1752,7 @@ const OBEWorkspace = () => {
 
       <OBEStudentImportModal
         courseId={courseId}
+        offeringParams={offeringParams}
         isOpen={isImportModalOpen}
         onClose={() => setIsImportModalOpen(false)}
         onImportSuccess={() => fetchStudents(true)}

@@ -185,35 +185,6 @@
   margin-bottom: 2px;
 }
 
-.cfes-ar-footer-nav {
-  display: flex;
-  align-items: center;
-  justify-content: flex-start;
-  padding-top: var(--cfes-space-4);
-  border-top: 1px solid var(--cfes-slate-200);
-}
-
-.cfes-ar-back-link {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--cfes-space-2);
-  color: var(--cfes-slate-600);
-  text-decoration: none;
-  font-size: var(--cfes-font-sm);
-  font-weight: 600;
-  padding: 0.5rem 0.85rem;
-  border: 1px solid var(--cfes-slate-300);
-  border-radius: var(--cfes-radius-md);
-  background-color: var(--cfes-white);
-  transition: all 0.15s ease;
-}
-
-.cfes-ar-back-link:hover {
-  color: var(--cfes-navy-800);
-  background-color: var(--cfes-slate-50);
-  border-color: var(--cfes-slate-400);
-}
-
 @media (max-width: 640px) {
   .cfes-ar-card {
     padding: var(--cfes-space-4);

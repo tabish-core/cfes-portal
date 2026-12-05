@@ -383,7 +383,7 @@ describe('Lectures File Manager with Google Drive Integration Suite', () => {
   // ───────────────────────────────────────────────────────────────────────────
   describe('8. Offering-Scoped File Listing', () => {
     test('listOfferingFiles filters by documentType=LECTURES when specified', async () => {
-      jest.spyOn(courseOfferingService, 'getOfferingById').mockResolvedValue(mockOffering);
+      jest.spyOn(courseOfferingService, 'getOfferingByIdForView').mockResolvedValue(mockOffering);
 
       const mockQuery = {
         populate: jest.fn().mockReturnThis(),

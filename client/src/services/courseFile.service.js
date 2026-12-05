@@ -245,6 +245,35 @@ export const downloadCourseFile = async (fileId, suggestedFilename) => {
   window.URL.revokeObjectURL(url);
 };
 
+export const downloadCombinedCourseFile = async (offeringId, courseCode) => {
+  let response;
+  try {
+    response = await api.get(`/course-files/offering/${offeringId}/combined-pdf`, { responseType: 'blob' });
+  } catch (error) {
+    const body = error.response?.data;
+    const details = body instanceof Blob
+      ? await body.text().then((contents) => JSON.parse(contents)).catch(() => null)
+      : body;
+    throw new Error(details?.message || 'The combined PDF could not be generated. Please try again.');
+  }
+
+  if (response.data.type !== 'application/pdf' || !response.data.size) {
+    throw new Error('The server did not return a combined PDF.');
+  }
+  const safeCode = (courseCode || 'Course').replace(/[^a-zA-Z0-9_-]+/g, '-').slice(0, 80);
+  const url = window.URL.createObjectURL(response.data);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `${safeCode || 'Course'}-Combined-Course-File.pdf`;
+  document.body.appendChild(link);
+  try {
+    link.click();
+  } finally {
+    link.remove();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), 1000);
+  }
+};
+
 /**
  * Check Google Drive authorization status.
  * @returns {Promise<Object>} { isConfigured, oauthClientReady }

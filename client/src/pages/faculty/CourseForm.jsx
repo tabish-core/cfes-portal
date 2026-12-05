@@ -2,6 +2,8 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { useParams, Link, Navigate } from 'react-router-dom';
 import api from '../../api/axios';
 import Icon from '../../components/common/Icon';
+import OBEReportPreview from '../../components/obe/OBEReportPreview';
+import { OBE_REPORT_STEPS } from '../../services/obeWorkspace.service';
 import './CourseForm.css';
 
 import CourseControlReportPage from '../../components/forms/CCR/CourseControlReportPage';
@@ -23,10 +25,8 @@ import {
 } from '../../services/courseFile.service';
 
 import {
-  FORM_TITLES,
   resolveFormTitle,
   resolveChecklistUrl,
-  resolveTemplatesUrl,
   resolveWpRedirectUrl,
 } from '../../services/courseNavigation.service';
 
@@ -119,12 +119,10 @@ const CourseForm = () => {
   }
 
   const checklistUrl = resolveChecklistUrl(validOfferingId, validParamCourseId);
-  const templatesUrl = resolveTemplatesUrl(validOfferingId, validParamCourseId);
   const currentTitle = resolveFormTitle(formType);
 
   return (
     <div className="cfes-form-shell">
-      {/* ── Compact Top Navigation & Breadcrumbs Bar ── */}
       <div className="cfes-form-nav-bar">
         <div className="cfes-form-nav-left">
           <Link
@@ -136,23 +134,7 @@ const CourseForm = () => {
             <span>Back to Checklist</span>
           </Link>
 
-          <nav aria-label="Breadcrumb" className="cfes-form-breadcrumbs">
-            <Link to={checklistUrl} className="cfes-form-crumb-link">
-              Course Checklist
-            </Link>
-            <span className="cfes-form-crumb-sep">
-              <Icon name="chevron-right" size={12} />
-            </span>
-            <Link to={templatesUrl} className="cfes-form-crumb-link">
-              Course Forms
-            </Link>
-            <span className="cfes-form-crumb-sep">
-              <Icon name="chevron-right" size={12} />
-            </span>
-            <span className="cfes-form-crumb-current" aria-current="page">
-              {currentTitle}
-            </span>
-          </nav>
+          <span className="cfes-form-nav-title">{currentTitle}</span>
         </div>
 
         {offering && (
@@ -174,6 +156,8 @@ const CourseForm = () => {
             <Icon name="spinner" size={24} />
             <span>Loading course offering details...</span>
           </div>
+        ) : Object.hasOwn(OBE_REPORT_STEPS, formType) ? (
+          <OBEReportPreview key={`${validOfferingId}-${formType}`} offeringId={validOfferingId} reportType={formType} title={currentTitle} />
         ) : formType === 'CCR' ? (
           <CourseControlReportPage courseId={activeCourseId} offeringId={validOfferingId} />
         ) : formType === 'CIS' ? (
@@ -198,7 +182,7 @@ const CourseForm = () => {
                 External attendance management and verification link for this course offering.
               </p>
             </div>
-            <AttendanceRecordPage courseId={activeCourseId} offeringId={validOfferingId} />
+            <AttendanceRecordPage />
           </>
         ) : isLectures ? (
           <LecturesPage courseId={activeCourseId} offeringId={validOfferingId} />
@@ -226,10 +210,6 @@ const CourseForm = () => {
             <p style={{ color: '#64748b', fontSize: '0.875rem', marginBottom: '1.5rem' }}>
               The requested form type <code>{formType}</code> is not available for this course offering.
             </p>
-            <Link to={templatesUrl} className="cfes-form-back-btn">
-              <Icon name="chevron-left" size={14} />
-              <span>Return to Course Forms</span>
-            </Link>
           </div>
         )}
         {!loadingOffering && validOfferingId && samplePanel && (

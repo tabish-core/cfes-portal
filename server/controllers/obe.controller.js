@@ -1,5 +1,6 @@
 const asyncHandler = require('../middlewares/asyncHandler.middleware');
 const ErrorResponse = require('../utils/errorResponse');
+const { sendSuccess, sendError } = require('../utils/response');
 const OBEConfiguration = require('../models/OBEConfiguration.model');
 const Course = require('../models/Course.model');
 const CourseOffering = require('../models/CourseOffering.model');
@@ -9,18 +10,108 @@ const OBEMark = require('../models/OBEMark.model');
 const { generateCourseResults } = require('../services/obe/obeCalculationService');
 const { generateOBEExcel } = require('../services/obe/obeExcelService');
 const cisObeSyncService = require('../services/obe/cisObeSyncService');
+const { getOfferingById } = require('../services/courseOffering.service');
+const { generateOBEReportPDF } = require('../services/documentService/generateOBEReportPDF');
+const {
+  REPORT_TYPES, MISSING_CIS, MISSING_CONFIG, AMBIGUOUS, findOfferingCIS, loadOfferingReports,
+} = require('../services/obe/obeOfferingReports');
+
+const selectedWorkspace = async (req) => {
+  if (req.query?.offeringId === undefined) return null;
+  if (typeof req.query.offeringId !== 'string' || !req.query.offeringId) {
+    throw new ErrorResponse('Invalid offering ID', 400);
+  }
+  const offering = await getOfferingById(req.query.offeringId, req.user);
+  if (String(offering.course?._id || offering.course) !== req.params.courseId
+    || String(offering.faculty?._id || offering.faculty) !== String(req.user._id)) {
+    throw new ErrorResponse('This offering does not match your OBE workspace.', 403);
+  }
+  return offering;
+};
+
+const prerequisiteError = (message, publicCode) => Object.assign(new ErrorResponse(message, 404), { publicCode });
+
+const requireOfferingCIS = async (offering) => {
+  const cis = await findOfferingCIS(offering);
+  if (!cis) throw prerequisiteError(MISSING_CIS, 'missing-cis');
+  return cis;
+};
+
+const reportWorkspace = async (req, selected) => {
+  const courseId = req.params.courseId;
+  const facultyId = req.user._id;
+  const pair = { course: courseId, faculty: facultyId };
+  const count = await CourseOffering.countDocuments(pair);
+  if (selected) {
+    const cis = await requireOfferingCIS(selected);
+    if (count > 1) throw new ErrorResponse(AMBIGUOUS, 409);
+    return { offering: selected, cis };
+  }
+  if (count > 1) throw new ErrorResponse(AMBIGUOUS, 409);
+  const offering = await CourseOffering.findOne({ course: courseId, faculty: facultyId })
+    .populate('course')
+    .populate('faculty', 'name')
+    .populate('semester', 'name session');
+  if (!offering) throw new ErrorResponse('Course offering not found', 404);
+  return { offering, cis: await requireOfferingCIS(offering) };
+};
+
+const getOfferingForReports = async (offeringId, user) => {
+  const offering = await getOfferingById(offeringId, user);
+  const department = offering.department || offering.course?.department;
+  const userDepartment = user.department?._id || user.department;
+  if (user.designation === 'hod' && department && userDepartment &&
+    String(department._id || department) !== String(userDepartment)) {
+    throw new ErrorResponse('Your access to this department’s course files is view-only.', 403);
+  }
+  return offering;
+};
+
+exports.getOfferingReportStatus = asyncHandler(async (req, res) => {
+  const offering = await getOfferingForReports(req.params.offeringId, req.user);
+  const { reports, code } = await loadOfferingReports(offering);
+  res.set('Cache-Control', 'private, no-store').json({ success: true, data: { reports, code } });
+});
+
+exports.previewOfferingReport = asyncHandler(async (req, res) => {
+  const { offeringId, reportType } = req.params;
+  if (!REPORT_TYPES.includes(reportType)) throw new ErrorResponse('OBE report type not found.', 404);
+
+  res.set('Cache-Control', 'private, no-store');
+  const offering = await getOfferingForReports(offeringId, req.user);
+  const data = await loadOfferingReports(offering);
+  const report = data.reports[reportType];
+  if (!report.ready) {
+    throw Object.assign(new ErrorResponse(report.message, 409), {
+      publicCode: data.code || 'obe-report-unavailable',
+    });
+  }
+
+  if (res.destroyed) return;
+  const request = new AbortController();
+  const cancel = () => request.abort();
+  res.once('close', cancel);
+  try {
+    const bytes = await generateOBEReportPDF(reportType, offering, data, request.signal);
+    if (!request.signal.aborted) {
+      res.type('application/pdf').set('Content-Disposition', `inline; filename="${reportType}.pdf"`).send(Buffer.from(bytes));
+    }
+  } catch (error) {
+    if (!request.signal.aborted) throw error;
+  } finally {
+    res.off('close', cancel);
+  }
+});
 
 /**
  * Helper function to verify if the faculty is authorized for the given course.
  */
-const checkCourseAuth = async (user, courseId) => {
-  if (user.role === 'faculty') {
-    const isAssigned = await CourseOffering.exists({ course: courseId, faculty: user._id });
-    if (!isAssigned) {
-      return false;
-    }
+const authorizeWorkspace = async (req, action = 'access') => {
+  const isAssigned = await CourseOffering.exists({ course: req.params.courseId, faculty: req.user._id });
+  if (!isAssigned) {
+    throw new ErrorResponse(`Not authorized to ${action} this course`, 403);
   }
-  return true;
+  return selectedWorkspace(req);
 };
 
 /**
@@ -78,13 +169,12 @@ const generateNextComponentNumber = (assessment, category) => {
  * @route   GET /api/obe/:courseId/config
  * @access  Private (Faculty/HoD/Dean)
  */
-exports.getConfig = asyncHandler(async (req, res, next) => {
+exports.getConfig = asyncHandler(async (req, res) => {
   const { courseId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to access this course', 403));
-  }
+  const offering = await authorizeWorkspace(req);
+  const missingCIS = offering && !(await findOfferingCIS(offering));
 
   // Ensure Fixed Assessments are created during OBE initialization
   await ensureFixedAssessments(courseId, facultyId);
@@ -120,6 +210,7 @@ exports.getConfig = asyncHandler(async (req, res, next) => {
   res.status(200).json({
     success: true,
     data: config,
+    ...(missingCIS ? { missingCIS: MISSING_CIS } : {}),
   });
 });
 
@@ -133,9 +224,7 @@ exports.updateConfig = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { clos, gas, cloGaMapping, assessments, grades, kpiThreshold } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   // Validation: Assessment weightages must sum to exactly 100
   if (assessments) {
@@ -175,13 +264,11 @@ exports.updateConfig = asyncHandler(async (req, res, next) => {
  * @desc    Get all active students for a course
  * @route   GET /api/obe/:courseId/students
  */
-exports.getStudents = asyncHandler(async (req, res, next) => {
+exports.getStudents = asyncHandler(async (req, res) => {
   const { courseId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to access this course', 403));
-  }
+  await authorizeWorkspace(req);
 
   const students = await OBEStudent.find({ course: courseId, faculty: facultyId, active: true }).sort({ registrationNo: 1 });
 
@@ -201,9 +288,7 @@ exports.createStudent = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { registrationNo, studentName } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   // Check for existing active or inactive student in this faculty's workspace
   let existing = await OBEStudent.findOne({ course: courseId, faculty: facultyId, registrationNo });
@@ -241,9 +326,7 @@ exports.updateStudent = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { registrationNo, studentName, active } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   let student = await OBEStudent.findOne({ _id: studentId, course: courseId, faculty: facultyId });
   if (!student) {
@@ -278,9 +361,7 @@ exports.deleteStudent = asyncHandler(async (req, res, next) => {
   const { courseId, studentId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   const student = await OBEStudent.findOne({ _id: studentId, course: courseId, faculty: facultyId });
   if (!student) {
@@ -305,9 +386,7 @@ exports.importStudents = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { students, mode = 'append' } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   if (!Array.isArray(students)) {
     return next(new ErrorResponse('Invalid payload: students array is required.', 400));
@@ -558,13 +637,11 @@ exports.importStudents = asyncHandler(async (req, res, next) => {
  * @desc    Get all active assessments for a course
  * @route   GET /api/obe/:courseId/assessments
  */
-exports.getAssessments = asyncHandler(async (req, res, next) => {
+exports.getAssessments = asyncHandler(async (req, res) => {
   const { courseId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to access this course', 403));
-  }
+  await authorizeWorkspace(req);
 
   const assessments = await OBEAssessment.find({ course: courseId, faculty: facultyId, active: true }).sort({ category: 1, order: 1, createdAt: 1 });
 
@@ -584,9 +661,7 @@ exports.createAssessment = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { category, title, order } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   if (category === 'midTerm' || category === 'finalExam') {
     return next(new ErrorResponse(`Cannot manually create a ${category} assessment. It is fixed.`, 400));
@@ -617,9 +692,7 @@ exports.updateAssessment = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { title, order, active } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   let assessment = await OBEAssessment.findOne({ _id: assessmentId, course: courseId, faculty: facultyId });
   if (!assessment) {
@@ -646,9 +719,7 @@ exports.deleteAssessment = asyncHandler(async (req, res, next) => {
   const { courseId, assessmentId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   const assessment = await OBEAssessment.findOne({ _id: assessmentId, course: courseId, faculty: facultyId });
   if (!assessment) {
@@ -681,9 +752,7 @@ exports.addComponent = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { maxMarks, cloNumber, title } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   const assessment = await OBEAssessment.findOne({ _id: assessmentId, course: courseId, faculty: facultyId });
   if (!assessment) return next(new ErrorResponse('Assessment not found', 404));
@@ -722,9 +791,7 @@ exports.updateComponent = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { maxMarks, cloNumber, title, active } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   const assessment = await OBEAssessment.findOne({ _id: assessmentId, course: courseId, faculty: facultyId });
   if (!assessment) return next(new ErrorResponse('Assessment not found', 404));
@@ -761,9 +828,7 @@ exports.deleteComponent = asyncHandler(async (req, res, next) => {
   const { courseId, assessmentId, componentId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   const assessment = await OBEAssessment.findOne({ _id: assessmentId, course: courseId, faculty: facultyId });
   if (!assessment) return next(new ErrorResponse('Assessment not found', 404));
@@ -785,13 +850,11 @@ exports.deleteComponent = asyncHandler(async (req, res, next) => {
  * @desc    Get all marks for a course
  * @route   GET /api/obe/:courseId/marks
  */
-exports.getMarks = asyncHandler(async (req, res, next) => {
+exports.getMarks = asyncHandler(async (req, res) => {
   const { courseId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to access this course', 403));
-  }
+  await authorizeWorkspace(req);
 
   const marks = await OBEMark.find({ course: courseId, faculty: facultyId });
 
@@ -811,9 +874,7 @@ exports.saveMarksBulk = asyncHandler(async (req, res, next) => {
   const facultyId = req.user._id;
   const { marks } = req.body;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
-  }
+  await authorizeWorkspace(req, 'modify');
 
   if (!Array.isArray(marks)) {
     return next(new ErrorResponse('Marks payload must be an array', 400));
@@ -901,9 +962,8 @@ exports.getResults = asyncHandler(async (req, res, next) => {
   const { courseId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to access this course', 403));
-  }
+  const selected = await authorizeWorkspace(req);
+  await reportWorkspace(req, selected);
 
   // Load configuration, active students, active assessments, and marks — all scoped to this faculty
   const [config, students, assessments, marks] = await Promise.all([
@@ -914,7 +974,7 @@ exports.getResults = asyncHandler(async (req, res, next) => {
   ]);
 
   if (!config) {
-    return next(new ErrorResponse('OBE Configuration not found. Please complete Course Setup first.', 404));
+    return next(prerequisiteError(MISSING_CONFIG, 'missing-config'));
   }
 
   const results = generateCourseResults(config, students, assessments, marks);
@@ -933,20 +993,9 @@ exports.exportOBEExcel = asyncHandler(async (req, res, next) => {
   const { courseId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to access this course', 403));
-  }
-
-  // Load course details — scoped to the current faculty's offering
-  const course = await CourseOffering.findOne({ course: courseId, faculty: facultyId })
-    .populate('course')
-    .populate('faculty', 'name')
-    .populate('semester', 'name session')
-    .lean();
-    
-  if (!course) {
-    return next(new ErrorResponse('Course not found', 404));
-  }
+  const selected = await authorizeWorkspace(req);
+  const { offering } = await reportWorkspace(req, selected);
+  const course = offering.toObject();
   
   // Flatten populated properties for ease of access in excel service
   const courseData = {
@@ -966,7 +1015,7 @@ exports.exportOBEExcel = asyncHandler(async (req, res, next) => {
   ]);
 
   if (!config) {
-    return next(new ErrorResponse('OBE Configuration not found. Please complete Course Setup first.', 404));
+    return next(prerequisiteError(MISSING_CONFIG, 'missing-config'));
   }
 
   const results = generateCourseResults(config, students, assessments, marks);
@@ -984,7 +1033,6 @@ exports.exportOBEExcel = asyncHandler(async (req, res, next) => {
 
     res.send(buffer);
   } catch (error) {
-    require('fs').writeFileSync('d:\\cfes-portal\\server\\error_log.txt', error.stack || error.message);
     console.error('Excel Generation Error:', error);
     return next(new ErrorResponse('Failed to generate Excel file: ' + error.message, 500));
   }
@@ -994,19 +1042,15 @@ exports.exportOBEExcel = asyncHandler(async (req, res, next) => {
  * @desc    Sync data from CIS to OBE Workspace
  * @route   POST /api/obe/:courseId/sync-from-cis
  */
-exports.syncFromCIS = asyncHandler(async (req, res, next) => {
+exports.syncFromCIS = asyncHandler(async (req, res) => {
   const { courseId } = req.params;
   const facultyId = req.user._id;
 
-  if (!(await checkCourseAuth(req.user, courseId))) {
-    return next(new ErrorResponse('Not authorized to modify this course', 403));
+  const selected = await authorizeWorkspace(req, 'modify');
+  const { cis } = await reportWorkspace(req, selected);
+  const syncResult = await cisObeSyncService.syncCISData(courseId, facultyId, cis);
+  if (syncResult == null) {
+    return sendError(res, 'The server returned no CIS sync summary. Reload the OBE Workspace to check the result.', 500);
   }
-
-  const syncResult = await cisObeSyncService.syncCISData(courseId, facultyId);
-
-  res.status(200).json({
-    success: true,
-    data: syncResult,
-    message: 'CIS data synchronized successfully'
-  });
+  return sendSuccess(res, syncResult, 'CIS data synchronized successfully');
 });

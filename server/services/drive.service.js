@@ -59,8 +59,8 @@ const normalizeDriveError = (err) => {
  *
  * @returns {Promise<import('googleapis').drive_v3.Drive>}
  */
-const getDriveClient = async () => {
-  const auth = await googleDriveConfig.getAuthenticatedClient();
+const getDriveClient = async (options) => {
+  const auth = await googleDriveConfig.getAuthenticatedClient(options);
   return google.drive({ version: 'v3', auth });
 };
 
@@ -305,19 +305,19 @@ const uploadDocumentBuffer = async ({
  * @param {string} fileId - Google Drive file ID
  * @returns {Promise<import('stream').Readable>}
  */
-const getFileStream = async (fileId) => {
+const getFileStream = async (fileId, { client, signal } = {}) => {
   if (!fileId) {
     const error = new Error('File ID is required to retrieve file stream.');
     error.statusCode = 400;
     throw error;
   }
 
-  const drive = await module.exports.getDriveClient();
+  const drive = client || await module.exports.getDriveClient();
 
   try {
     const response = await drive.files.get(
       { fileId, alt: 'media', supportsAllDrives: true },
-      { responseType: 'stream' }
+      { responseType: 'stream', ...(signal && { signal }) }
     );
 
     return response.data;
@@ -332,24 +332,50 @@ const getFileStream = async (fileId) => {
  * @param {string} fileId - Google Drive file ID
  * @returns {Promise<Object>}
  */
-const getFileMetadata = async (fileId) => {
+const getFileMetadata = async (fileId, { client, signal } = {}) => {
   if (!fileId) {
     const error = new Error('File ID is required to retrieve file metadata.');
     error.statusCode = 400;
     throw error;
   }
 
-  const drive = await module.exports.getDriveClient();
+  const drive = client || await module.exports.getDriveClient();
 
   try {
     const response = await drive.files.get({
       fileId,
       supportsAllDrives: true,
-      fields: 'id, name, mimeType, size, webViewLink, webContentLink, trashed',
-    });
+      fields: 'id, name, mimeType, size, webViewLink, webContentLink, trashed, capabilities(canDownload)',
+    }, { signal });
 
     return response.data;
   } catch (err) {
+    throw normalizeDriveError(err);
+  }
+};
+
+const exportFileAsPdf = async (fileId, { client, signal } = {}) => {
+  const drive = client || await module.exports.getDriveClient();
+  try {
+    const response = await drive.files.export(
+      { fileId, mimeType: 'application/pdf' },
+      { responseType: 'arraybuffer', signal }
+    );
+    return Readable.from([Buffer.from(response.data)]);
+  } catch (err) {
+    // The export response is limited by Drive to 10 MB, and errors can arrive as binary JSON.
+    const body = err.response?.data;
+    let details = body?.error;
+    if (Buffer.isBuffer(body) || body instanceof ArrayBuffer) {
+      try {
+        details = JSON.parse(Buffer.from(body).toString('utf8')).error;
+      } catch { /* Drive may return a non-JSON gateway error. */ }
+    }
+    if (details?.errors?.some(({ reason }) => reason === 'exportSizeLimitExceeded')) {
+      throw Object.assign(new Error('The native Google Workspace PDF exceeds Google Drive’s 10 MB export limit.'), {
+        statusCode: 413,
+      });
+    }
     throw normalizeDriveError(err);
   }
 };
@@ -714,6 +740,7 @@ module.exports = {
   uploadDocumentBuffer,
   getFileStream,
   getFileMetadata,
+  exportFileAsPdf,
   deleteFile,
   getOrCreateFolder,
   matchFolderByIdentity,
