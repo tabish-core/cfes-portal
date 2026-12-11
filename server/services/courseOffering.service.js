@@ -284,6 +284,94 @@ const createOffering = async (facultyId, courseId, semesterId, section = 'A', us
   ]);
 };
 
+/* ── Faculty self-service (own courses only) ────────────────────────────── */
+
+const offeringPopulatePaths = [
+  { path: 'faculty', select: 'name email department' },
+  { path: 'course', select: 'courseCode courseName type creditHours' },
+  { path: 'semester', select: 'name status' },
+  { path: 'department', select: 'name code' },
+];
+
+const deptIdOf = (dept) => (dept?._id || dept)?.toString() || null;
+
+/**
+ * Create an offering for the logged-in faculty member themselves, using any
+ * course from the full catalogue (any department). The faculty always comes
+ * from the authenticated user — never from request input. The offering's
+ * department is derived server-side from the course record (createOffering
+ * falls back to the faculty member's department for shared courses).
+ */
+const createMyOffering = async (user, courseId, semesterId, section = 'A') => {
+  if (!user?._id) fail('Unauthorized.', 401);
+  if (user.isActive === false) fail('Cannot assign course to a deactivated faculty account', 403);
+  if (!mongoose.Types.ObjectId.isValid(courseId)) fail('Invalid course ID', 400);
+  if (!mongoose.Types.ObjectId.isValid(semesterId)) fail('Invalid semester ID', 400);
+
+  const course = await Course.findById(courseId);
+  if (!course) fail('Course not found', 404);
+
+  return createOffering(user._id.toString(), courseId, semesterId, section, user, deptIdOf(course.department));
+};
+
+/**
+ * Claim an existing UNASSIGNED offering (from any department) for the
+ * logged-in faculty member. Updates the offering's faculty in place (no
+ * duplicate is created, so the unique course/semester/section constraint is
+ * respected). The conditional update on `faculty: null` makes the claim
+ * atomic against concurrent claims.
+ */
+const claimOffering = async (offeringId, user) => {
+  if (!user?._id) fail('Unauthorized.', 401);
+  if (user.isActive === false) fail('Cannot assign course to a deactivated faculty account', 403);
+  if (!mongoose.Types.ObjectId.isValid(offeringId)) fail('Invalid offering ID', 400);
+
+  const offering = await CourseOffering.findById(offeringId);
+  if (!offering) fail('Course offering not found', 404);
+
+  if (offering.faculty) {
+    const assignedId = (offering.faculty?._id || offering.faculty).toString();
+    if (assignedId === user._id.toString()) {
+      return offering.populate(offeringPopulatePaths);
+    }
+    fail('This course offering is already assigned to a faculty member.', 409);
+  }
+
+  const updated = await CourseOffering.findOneAndUpdate(
+    { _id: offeringId, faculty: null },
+    { $set: { faculty: user._id } },
+    { new: true }
+  );
+  if (!updated) {
+    fail('This course offering is already assigned to a faculty member.', 409);
+  }
+
+  return updated.populate(offeringPopulatePaths);
+};
+
+/**
+ * List UNASSIGNED offerings from all departments for a semester — the
+ * offerings the faculty member may claim from the My Courses page.
+ */
+const listUnassignedOfferingsForFaculty = async (user, semesterId) => {
+  if (!user?._id) fail('Unauthorized.', 401);
+  if (!mongoose.Types.ObjectId.isValid(semesterId)) fail('Invalid semester ID', 400);
+
+  return CourseOffering.find({
+    semester: semesterId,
+    faculty: null,
+  })
+    .populate({
+      path: 'course',
+      select: 'courseCode courseName type creditHours department',
+      populate: { path: 'department', select: 'name code' },
+    })
+    .populate('semester', 'name status')
+    .populate('department', 'name code')
+    .sort({ 'course.courseCode': 1 })
+    .lean();
+};
+
 /**
  * Remove (unassign) a course offering by its _id.
  */
@@ -950,6 +1038,9 @@ const resolveOfferingForLegacyContext = async (user, courseId, semesterId, facul
 
 module.exports = {
   createOffering,
+  createMyOffering,
+  claimOffering,
+  listUnassignedOfferingsForFaculty,
   removeOffering,
   listOfferingsBySemester,
   getMyOfferings,

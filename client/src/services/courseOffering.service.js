@@ -46,3 +46,20 @@ export const getOfferingById = async (offeringId) => {
   return data.data; // { offering }
 };
 
+/* ── Faculty self-service (identity/department derived server-side) ────── */
+
+export const createMyOffering = async (courseId, semesterId, section = 'A') => {
+  const { data } = await api.post('/offerings/my-courses', { courseId, semesterId, section });
+  return data.data; // { offering }
+};
+
+export const getMyUnassignedOfferings = async (semesterId) => {
+  const { data } = await api.get(`/offerings/my-unassigned?semester=${semesterId}`);
+  return data.data; // { offerings }
+};
+
+export const claimOffering = async (offeringId) => {
+  const { data } = await api.post(`/offerings/${offeringId}/claim`);
+  return data.data; // { offering }
+};
+

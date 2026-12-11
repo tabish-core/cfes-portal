@@ -6,7 +6,8 @@
  */
 import api from '../api/axios';
 
-export const getCourses = async () => {
-  const { data } = await api.get('/courses');
+export const getCourses = async (departmentId = null) => {
+  const url = departmentId ? `/courses?department=${departmentId}` : '/courses';
+  const { data } = await api.get(url);
   return data.data; // { courses }
 };

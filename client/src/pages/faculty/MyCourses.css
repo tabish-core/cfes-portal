@@ -1,0 +1,76 @@
+/* ── CFES Faculty My Courses ── */
+.my-courses-panel-sub {
+  color: var(--cfes-slate-500, #64748b);
+  font-size: var(--cfes-font-base);
+  margin: 0 0 1rem;
+}
+
+.my-courses-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--cfes-space-3);
+}
+
+.my-courses-field-group {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  max-width: 560px;
+}
+
+.my-courses-field-group--section {
+  max-width: 180px;
+}
+
+.my-courses-field-label {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: var(--cfes-slate-700, #334155);
+}
+
+.my-courses-required {
+  color: var(--cfes-status-danger-solid, #dc2626);
+}
+
+.my-courses-field-select,
+.my-courses-field-input {
+  width: 100%;
+  height: 36px;
+  padding: 0 0.85rem;
+  border: 1px solid var(--cfes-slate-300);
+  border-radius: var(--cfes-radius-md);
+  font-size: 0.88rem;
+  color: var(--cfes-slate-800);
+  background-color: var(--cfes-white);
+  outline: none;
+  transition: border-color var(--cfes-transition-fast),
+              box-shadow var(--cfes-transition-fast);
+}
+
+.my-courses-field-select {
+  padding-right: 2.2rem;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.my-courses-field-input:focus,
+.my-courses-field-select:focus {
+  border-color: var(--cfes-blue-600);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+}
+
+.my-courses-field-select--error,
+.my-courses-field-input--error {
+  border-color: var(--cfes-status-danger-solid, #dc2626);
+}
+
+.my-courses-error-hint {
+  font-size: 0.78rem;
+  color: var(--cfes-status-danger-solid, #dc2626);
+}
+
+.my-courses-form-actions {
+  display: flex;
+  justify-content: flex-start;
+}

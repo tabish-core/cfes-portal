@@ -28,6 +28,7 @@ import HodFaculty from './pages/hod/Faculty';
 
 // Faculty pages
 import FacultyDashboard from './pages/faculty/Dashboard';
+import MyCourses from './pages/faculty/MyCourses';
 import CourseFileChecklist from './pages/faculty/CourseFileChecklist';
 import CourseTemplates from './pages/faculty/CourseTemplates';
 import CourseForm from './pages/faculty/CourseForm';
@@ -80,6 +81,7 @@ function App() {
             <Route element={<DesignationRoute allowedDesignations={['faculty', 'hod']} />}>
               <Route element={<FacultyLayout />}>
                 <Route path="/faculty/dashboard" element={<FacultyDashboard />} />
+                <Route path="/faculty/my-courses" element={<MyCourses />} />
                 {/* Offering-scoped routes */}
                 <Route path="/faculty/offering/:offeringId" element={<CourseFileChecklist />} />
                 <Route path="/faculty/offering/:offeringId/obe" element={<OBEWorkspace />} />

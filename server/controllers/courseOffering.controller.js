@@ -33,6 +33,68 @@ const createOffering = async (req, res, next) => {
   }
 };
 
+/* ── POST /api/offerings/my-courses ────────────────────────────────────── */
+/**
+ * Faculty creates an offering for themselves only, using any course from
+ * the full catalogue. facultyId/departmentId from the request body are
+ * intentionally ignored — the faculty is derived from the authenticated
+ * user and the offering department from the course record, server-side.
+ *
+ * Body: { courseId, semesterId, section? }
+ */
+const createMyOffering = async (req, res, next) => {
+  try {
+    const { courseId, semesterId, section } = req.body;
+
+    if (!courseId || !semesterId) {
+      return sendError(res, 'courseId and semesterId are required', 400);
+    }
+
+    const offering = await offeringService.createMyOffering(
+      req.user,
+      courseId,
+      semesterId,
+      section
+    );
+
+    return sendSuccess(res, { offering }, 'Course added to your courses successfully', 201);
+  } catch (err) {
+    next(err);
+  }
+};
+
+/* ── POST /api/offerings/:id/claim ─────────────────────────────────────── */
+/**
+ * Faculty claims an existing UNASSIGNED offering for themselves only.
+ */
+const claimOffering = async (req, res, next) => {
+  try {
+    const offering = await offeringService.claimOffering(req.params.id, req.user);
+    return sendSuccess(res, { offering }, 'Course offering claimed successfully');
+  } catch (err) {
+    next(err);
+  }
+};
+
+/* ── GET /api/offerings/my-unassigned?semester=<id> ────────────────────── */
+/**
+ * Faculty lists UNASSIGNED offerings from all departments for a semester.
+ */
+const getMyUnassignedOfferings = async (req, res, next) => {
+  try {
+    const { semester } = req.query;
+
+    if (!semester) {
+      return sendError(res, 'semester query parameter is required', 400);
+    }
+
+    const offerings = await offeringService.listUnassignedOfferingsForFaculty(req.user, semester);
+    return sendSuccess(res, { offerings }, 'Unassigned course offerings fetched');
+  } catch (err) {
+    next(err);
+  }
+};
+
 /* ── DELETE /api/offerings/:id ─────────────────────────────────────────── */
 /**
  * Admin removes a course offering.
@@ -144,6 +206,9 @@ const getOffering = async (req, res, next) => {
 
 module.exports = {
   createOffering,
+  createMyOffering,
+  claimOffering,
+  getMyUnassignedOfferings,
   removeOffering,
   listBySemester,
   getMyOfferings,

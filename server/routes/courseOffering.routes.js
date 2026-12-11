@@ -4,6 +4,9 @@
  * Endpoints:
  *   POST   /api/offerings              — Admin only (create offering)
  *   GET    /api/offerings/my-courses   — Faculty only (own offerings by semester)
+ *   POST   /api/offerings/my-courses   — Faculty only (create own offering)
+ *   GET    /api/offerings/my-unassigned — Faculty only (claimable offerings)
+ *   POST   /api/offerings/:id/claim    — Faculty only (claim unassigned offering)
  *   GET    /api/offerings              — Admin only (list by semester)
  *   DELETE /api/offerings/:id          — Admin only (remove offering)
  */
@@ -37,6 +40,31 @@ router.get(
   verifyToken,
   requireDesignation('faculty', 'hod'),
   offeringController.getMyDashboardStats
+);
+
+/* ── Faculty self-service: create own offering ─────────────────────────── */
+// Faculty/department are derived from the authenticated user server-side.
+router.post(
+  '/my-courses',
+  verifyToken,
+  requireDesignation('faculty', 'hod'),
+  offeringController.createMyOffering
+);
+
+/* ── Faculty self-service: claimable unassigned offerings ──────────────── */
+router.get(
+  '/my-unassigned',
+  verifyToken,
+  requireDesignation('faculty', 'hod'),
+  offeringController.getMyUnassignedOfferings
+);
+
+/* ── Faculty self-service: claim an unassigned offering ────────────────── */
+router.post(
+  '/:id/claim',
+  verifyToken,
+  requireDesignation('faculty', 'hod'),
+  offeringController.claimOffering
 );
 
 /* ── List by semester (Admin) ──────────────────────────────────────────── */

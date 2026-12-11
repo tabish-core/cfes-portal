@@ -27,6 +27,7 @@ const HOD_LINKS = [
 
 const FACULTY_LINKS = [
   { to: '/faculty/dashboard', label: 'Dashboard', icon: 'dashboard' },
+  { to: '/faculty/my-courses', label: 'My Courses', icon: 'book' },
 ];
 
 const Sidebar = ({ isOpen = false, onClose }) => {
