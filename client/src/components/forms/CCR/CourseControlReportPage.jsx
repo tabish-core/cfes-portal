@@ -298,7 +298,10 @@ const CourseControlReportPage = ({ courseId, offeringId }) => {
     try {
       setIsExporting(format);
       
-      const { data } = await api.get(`/forms/ccr/${courseId}/export?format=${format}`, {
+      const exportUrl = offeringId
+        ? `/forms/ccr/${courseId || 'offering'}/export?format=${format}&offeringId=${offeringId}`
+        : `/forms/ccr/${courseId}/export?format=${format}`;
+      const { data } = await api.get(exportUrl, {
         responseType: 'blob',
       });
 

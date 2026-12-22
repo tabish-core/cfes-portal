@@ -440,7 +440,10 @@ const CourseInformationSheetPage = ({ courseId, offeringId }) => {
   const handleDownload = async (format) => {
     try {
       setIsExporting(format);
-      const res = await api.get(`/forms/cis/${courseId}/export?format=${format}`, {
+      const exportUrl = offeringId
+        ? `/forms/cis/${courseId || 'offering'}/export?format=${format}&offeringId=${offeringId}`
+        : `/forms/cis/${courseId}/export?format=${format}`;
+      const res = await api.get(exportUrl, {
         responseType: 'blob', // Important for handling binary data
       });
 
