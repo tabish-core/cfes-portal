@@ -6,15 +6,16 @@
  *  - Generates exactly ONE educational question per request
  *  - Supports 'quiz' and 'assignment' contexts
  *  - Returns plain question text only (no answers, marks, options, rubrics)
- *  - Implements output token limits, timeouts, and structured error handling
+ *  - Implements output token limits, timeouts, model fallback, and structured error handling
  *  - Protects against prompt injection by separating system constraints
  */
 
 const { GoogleGenerativeAI } = require('@google/generative-ai');
 const logger = require('../utils/logger');
 
-const DEFAULT_MODEL = 'gemini-3.5-flash';
-const REQUEST_TIMEOUT_MS = 20000;
+const DEFAULT_MODEL = 'gemini-3.6-flash';
+const FALLBACK_MODELS = ['gemini-3.5-flash-lite', 'gemini-3.8-flash', 'gemini-3.5-flash'];
+const REQUEST_TIMEOUT_MS = 45000;
 
 /**
  * Generate a single educational question using Gemini API.
@@ -32,7 +33,8 @@ const generateQuestion = async ({ prompt, context }) => {
     throw error;
   }
 
-  const modelName = process.env.GEMINI_MODEL || DEFAULT_MODEL;
+  const primaryModel = (process.env.GEMINI_MODEL || DEFAULT_MODEL).trim();
+  const modelsToTry = [primaryModel, ...FALLBACK_MODELS.filter((m) => m !== primaryModel)];
   const targetContext = context === 'assignment' ? 'course assignment task' : 'quiz question';
 
   // System instruction to strictly constrain the model's behavior
@@ -60,27 +62,59 @@ const generateQuestion = async ({ prompt, context }) => {
     };
 
     const genAI = new GoogleGenerativeAI(apiKey);
-    const model = genAI.getGenerativeModel({
-      model: modelName,
-      systemInstruction,
-      generationConfig,
-    });
-
     const userPrompt = `Topic / Prompt: "${prompt.trim()}"\n\nTask: Generate exactly ONE educational question relevant to this topic. Return only the question text.`;
 
-    // Timeout guard to prevent hanging requests
-    const timeoutPromise = new Promise((_, reject) => {
-      const timer = setTimeout(() => {
-        const timeoutErr = new Error('Request to Gemini API timed out.');
-        timeoutErr.statusCode = 504;
-        reject(timeoutErr);
-      }, REQUEST_TIMEOUT_MS);
+    let result;
 
-      if (typeof timer.unref === 'function') timer.unref();
-    });
+    for (const currentModel of modelsToTry) {
+      let timer;
+      try {
+        const model = genAI.getGenerativeModel({
+          model: currentModel,
+          systemInstruction,
+          generationConfig,
+        });
 
-    const apiPromise = model.generateContent(userPrompt);
-    const result = await Promise.race([apiPromise, timeoutPromise]);
+        // Timeout guard per model attempt to prevent hanging requests
+        const timeoutPromise = new Promise((_, reject) => {
+          timer = setTimeout(() => {
+            const timeoutErr = new Error(`Request to Gemini API timed out on ${currentModel}.`);
+            timeoutErr.statusCode = 504;
+            reject(timeoutErr);
+          }, REQUEST_TIMEOUT_MS);
+
+          if (typeof timer.unref === 'function') timer.unref();
+        });
+
+        result = await Promise.race([model.generateContent(userPrompt), timeoutPromise]);
+        clearTimeout(timer);
+        break; // Success, exit fallback loop
+      } catch (attemptErr) {
+        clearTimeout(timer);
+        const msg = attemptErr.message || '';
+        const isTransient =
+          attemptErr.statusCode === 504 ||
+          msg.includes('503') ||
+          msg.includes('404') ||
+          msg.includes('UNAVAILABLE') ||
+          msg.includes('high demand');
+
+        if (!isTransient) {
+          throw attemptErr;
+        }
+
+        if (logger && typeof logger.warn === 'function') {
+          logger.warn(`Model ${currentModel} failed (${attemptErr.statusCode || 'transient error'}). Trying next fallback model...`);
+        }
+      }
+    }
+
+    if (!result) {
+      const overloadErr = new Error('Gemini API is temporarily experiencing high demand across available models. Please try again in a moment.');
+      overloadErr.statusCode = 503;
+      throw overloadErr;
+    }
+
     const response = await result.response;
     const rawText = response.text();
 
@@ -94,7 +128,7 @@ const generateQuestion = async ({ prompt, context }) => {
     let question = rawText.trim();
 
     // Strip markdown code fences if wrapped in ```
-    question = question.replace(/^```(?:[a-z]*\n)?([\s\S]*?)\n?```$/i, '$1').trim();
+    question = question.replace(/^```(?:[a-z]*\n)?([\s\(\S\)]*?)\n?```$/i, '$1').trim();
 
     // Iteratively strip conversational preambles and numbering prefixes
     let prev = '';
@@ -121,6 +155,13 @@ const generateQuestion = async ({ prompt, context }) => {
     }
 
     const message = err.message || '';
+
+    // Service unavailable / high demand spike
+    if (message.includes('503') || message.includes('UNAVAILABLE') || message.toLowerCase().includes('high demand')) {
+      const overloadErr = new Error('Gemini API is temporarily experiencing high demand. Please try again shortly.');
+      overloadErr.statusCode = 503;
+      throw overloadErr;
+    }
 
     // Rate limit / Quota errors
     if (message.includes('429') || message.includes('RESOURCE_EXHAUSTED') || message.toLowerCase().includes('quota')) {
